@@ -1,0 +1,42 @@
+schema = 1
+name = "corvo"
+type = "container"
+description = "Corvo multiplayer Othello server and React client"
+# Matchmaking, STOMP subscriptions and disconnect timers live in a single JVM.
+deploy_strategy = "recreate"
+ci_deploy = true
+
+[http]
+domain = "corvo.kplanky.dev"
+port = 8080
+health_path = "/health"
+max_body_mb = 1
+# Spring Security already sends X-Frame-Options: DENY and manages Cache-Control.
+frame_options = "none"
+csp = "default-src 'self'; connect-src 'self' wss://corvo.kplanky.dev; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+[container]
+image = "ghcr.io/k-planky/corvo"
+runtime = "jvm"
+memory = "640m"
+egress = false
+
+[healthcheck]
+type = "http"
+tool = "wget"
+start_period = "60s"
+
+[security]
+auth_mode = "token"
+
+[env]
+secrets = ["JWT_SECRET"]
+
+[env.values]
+SERVER_FORWARD_HEADERS_STRATEGY = "native"
+
+[databases.postgres]
+enabled = true
+version = "16-alpine"
+backup = true
+url_env = ""

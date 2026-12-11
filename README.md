@@ -193,11 +193,33 @@ and test run, a Semgrep static-analysis scan that fails on any error-severity fi
 scan of both the dependencies and the built container image that fails on a fixable critical or
 high CVE. The scan reports are saved as build artifacts.
 
-A push to `main` that passes CI triggers the deploy workflow. It builds the production image, pushes
-it to the GitHub Container Registry tagged with the commit SHA and `latest`, then connects to the
-OVHcloud VPS over SSH and runs `docker compose pull && up -d`. Because Flyway applies migrations
-on startup, a deploy also applies any new schema changes. Caddy issues and renews the TLS
-certificate automatically, and the app port is never published to the host; only Caddy is.
+After CI passes on a push to `main`, [Deploy](.github/workflows/deploy.yml) builds the tested
+commit for Linux amd64 and publishes it to GHCR. The deploy job submits the image digest to
+the VPS over SSH with the `DEPLOY_SSH_KEY` repository secret and a pinned public host key.
+The VPS checks readiness before the workflow verifies [public health](https://corvo.kplanky.dev/health)
+and runs the platform checks. A failed public health check requests a rollback.
+
+[app.toml](app.toml) defines the Caddy route, JVM limits and private PostgreSQL 16 database.
+The VPS manages database credentials and nightly backups. Set `JWT_SECRET` once on the VPS
+and preserve it across releases. Flyway runs at startup. Matchmaking, WebSocket sessions and
+disconnect timers live in one JVM, so each release briefly stops play while the new instance
+starts. Accounts and saved games persist in PostgreSQL.
+
+The workflow deploys images only. To apply a manifest change, run the following from the
+Corvo checkout with `vps-setup` alongside it. The example redeploys the current image so the
+running container picks up the new settings. For a new release, set `IMAGE_REF` to its full
+`ghcr.io/k-planky/corvo@sha256:<digest>` reference instead.
+
+```bash
+set -eo pipefail
+vps=../vps-setup/bin/vps
+IMAGE_REF=$("$vps" app inspect corvo --json | jq -er '.data.state.current_image')
+"$vps" validate app.toml --json
+"$vps" app apply app.toml --no-restart --dry-run --json
+"$vps" app apply app.toml --no-restart --json
+"$vps" app deploy corvo "$IMAGE_REF" --preflight --dry-run --json
+"$vps" app deploy corvo "$IMAGE_REF" --preflight --json
+```
 
 The image itself is a three-stage Docker build: one stage builds the SPA with Node, one builds the
 bootable jar with a JDK and bundles the SPA into it, and the runtime stage is a slim non-root JRE

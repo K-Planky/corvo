@@ -1,15 +1,4 @@
-# Continuous deployment to the kplanky.dev VPS (platform contract: vps-setup/DEPLOY.md).
-# Runs ONLY after the CI workflow succeeds on main, so the Semgrep + Trivy gates actually block a
-# bad build from shipping, then builds & pushes the image to GHCR and pull-and-restarts the stack
-# on the VM over SSH. Flyway migrations run on app startup, so restarting the app applies them.
-#
-# Required repository secrets (Settings → Secrets and variables → Actions):
-#   DEPLOY_HOST    139.99.90.117
-#   DEPLOY_USER    deploy          (docker group, no sudo)
-#   DEPLOY_SSH_KEY private half of ~/.ssh/ci_deploy_key
-#
-# The VM must already be logged in to GHCR as the deploy user (read-scoped PAT) so it can pull.
-# /srv/apps/othello/.env must exist on the VM with real secrets; CI never ships those.
+# Based on vps ci generate --variant workflow-run. Only the broker job gets the SSH key.
 name: Deploy
 
 on:
@@ -18,107 +7,90 @@ on:
     types: [completed]
   workflow_dispatch:
 
-concurrency:
-  group: deploy-othello
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-  packages: write   # push the image to GHCR
+permissions: {}
 
 env:
-  APP: othello
-  IMAGE: ghcr.io/k-planky/corvo
-  # The exact commit CI validated (workflow_run), or the dispatch ref for a manual run.
-  DEPLOY_SHA: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+  DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
-  deploy:
-    name: Build, push & deploy
-    runs-on: ubuntu-latest
-    # Gate: manual dispatch, OR CI concluded success on a push to THIS repo's main.
-    #
-    # head_branch alone is not a trust boundary: on a workflow_run fired by a fork's pull request
-    # it is the FORK's branch name, so a fork branch named `main` passes. workflow_run is a
-    # privileged trigger (it carries this repo's secrets), and the checkout below takes
-    # workflow_run.head_sha, so that combination would build and deploy fork-authored code to the
-    # VPS. Pin the event type and the head repository as well.
+  build:
+    # A fork can also name its branch main. Only accept successful pushes from this repo.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
-      - name: Checkout the validated commit
-        uses: actions/checkout@v5
+      - name: Checkout exact tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push image (:sha and :latest)
-        uses: docker/build-push-action@v6
+      - name: Build and push linux/amd64 image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          platforms: linux/amd64
           push: true
-          platforms: linux/amd64      # the VPS is amd64; an arm64-only image will not pull
-          tags: |
-            ${{ env.IMAGE }}:${{ env.DEPLOY_SHA }}
-            ${{ env.IMAGE }}:latest
+          tags: ghcr.io/k-planky/corvo:sha-${{ env.DEPLOY_SHA }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Deploy to the VM
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: vps-deploy-corvo
+      cancel-in-progress: false
+    steps:
+      - name: Deploy by digest and verify HTTPS
+        shell: bash
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Public host key from vps-setup/platform.json, pinned independently of the network.
+          DEPLOY_SSH_KNOWN_HOSTS: "139.99.90.117 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIATe7/8OTtP61345Rs058EdJVNJmRInDPopNk1tYV6Yr"
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          SSH="ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes ${DEPLOY_USER}@${DEPLOY_HOST}"
-          SCP="scp -i ~/.ssh/id_deploy -o IdentitiesOnly=yes"
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          umask 077
+          key_dir=$(mktemp -d)
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key_dir/key"
+          unset DEPLOY_SSH_KEY
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$key_dir/known_hosts"
 
-          # First deploy creates the stack directory; .env is placed there by hand, once.
-          $SSH "mkdir -p /srv/apps/${APP}"
+          vps_submit() {
+            ssh -i "$key_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$key_dir/known_hosts" \
+              -o ConnectTimeout=15 deploy@139.99.90.117 "$1"
+          }
 
-          # Ship the stack definition, the initdb scripts and the edge route. Secrets stay on the
-          # VM. initdb only runs on a FIRST boot against an empty data directory, so shipping it
-          # every time is a no-op for a live stack; it is what makes a rebuilt volume come back
-          # with the same least-privilege app role.
-          $SCP deploy/compose.yaml "${DEPLOY_USER}@${DEPLOY_HOST}:/srv/apps/${APP}/compose.yaml"
-          $SCP -r deploy/initdb    "${DEPLOY_USER}@${DEPLOY_HOST}:/srv/apps/${APP}/"
-          $SCP deploy/site.caddy   "${DEPLOY_USER}@${DEPLOY_HOST}:/srv/edge/sites/${APP}.caddy"
-
-          # Pin this release by immutable :sha tag, pull, recreate, reload the edge, prune.
-          $SSH "cd /srv/apps/${APP} && \
-            export APP_IMAGE='${IMAGE}:${DEPLOY_SHA}' && \
-            docker compose pull && \
-            docker compose up -d && \
-            docker exec edge-caddy caddy reload --config /etc/caddy/Caddyfile && \
-            docker image prune -f"
-
-      - name: Verify the deployment is serving
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 20); do
-            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
-                     https://corvo.kplanky.dev/health || echo 000)
-            if [ "$code" = "200" ]; then echo "healthy after ${i} attempt(s)"; exit 0; fi
-            echo "attempt ${i}: HTTP ${code}"
-            sleep 10
-          done
-          echo "did not become healthy; check: docker compose -f /srv/apps/othello/compose.yaml logs app"
-          exit 1
+          vps_submit "deploy-container corvo ghcr.io/k-planky/corvo@${IMAGE_DIGEST}"
+          if ! curl -fsS --retry 4 --retry-all-errors --retry-delay 3 --max-time 10 \
+              https://corvo.kplanky.dev/health | jq -e '.status == "UP"'; then
+            echo "::error::Corvo failed the public health check. Requesting rollback."
+            vps_submit "rollback corvo"
+            exit 1
+          fi
+          vps_submit "preflight corvo"

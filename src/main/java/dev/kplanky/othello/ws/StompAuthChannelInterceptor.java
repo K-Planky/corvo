@@ -16,21 +16,9 @@ import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.stereotype.Component;
 
 /**
- * STOMP-level authentication and authorization (spec §9/§10), the WebSocket mirror of the REST
- * anti-cheat:
- *
- * <ul>
- *   <li><b>CONNECT</b>, the JWT rides in an {@code Authorization: Bearer <jwt>} STOMP header (the
- *       HTTP handshake itself is anonymous, see {@link WebSocketConfig}). A missing, malformed, or
- *       expired token fails the {@code CONNECT}, so an unauthenticated client never opens a session;
- *       a valid token pins a {@link StompPrincipal} (named by user id) to the session.
- *   <li><b>SUBSCRIBE</b>, only a participant may subscribe to {@code /topic/games/{id}}, so a user
- *       cannot eavesdrop on a game they are not in. Personal destinations ({@code /user/**}) are
- *       inherently scoped to the session principal and need no extra check.
- * </ul>
- *
- * <p>Throwing from {@code preSend} aborts the frame: Spring returns a STOMP {@code ERROR} and the
- * subscription (or connection) never takes effect.
+ * Verifies the bearer token on STOMP {@code CONNECT} and binds a {@link StompPrincipal} to the
+ * session. Subscriptions to a game topic require a seat in that game. Throwing from {@code preSend}
+ * rejects the frame before the broker processes it.
  */
 @Component
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
@@ -57,7 +45,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             case CONNECT -> authenticate(accessor);
             case SUBSCRIBE -> authorizeSubscribe(accessor);
             default -> {
-                // Other frames carry the session principal already; nothing to gate here.
+                // Other frames pass through unchanged.
             }
         }
         return message;
@@ -73,7 +61,6 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             JwtPrincipal principal = jwtService.parseToken(header.substring(BEARER_PREFIX.length()));
             accessor.setUser(new StompPrincipal(principal.userId(), principal.username()));
         } catch (Exception e) {
-            // Malformed/expired/wrong-key token: reject the CONNECT (client receives an ERROR frame).
             throw new MessagingException("Invalid JWT on STOMP CONNECT", e);
         }
     }
@@ -82,7 +69,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private void authorizeSubscribe(StompHeaderAccessor accessor) {
         String destination = accessor.getDestination();
         if (destination == null || !destination.startsWith(GAME_TOPIC_PREFIX)) {
-            return; // Not a game topic (e.g. /user/**), no per-game check needed.
+            return; // Only game topics require a participation check.
         }
         UUID userId = currentUserId(accessor);
         UUID gameId;
@@ -96,13 +83,11 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
     }
 
-    /** The session's authenticated user id, or reject if somehow unauthenticated. */
     private static UUID currentUserId(StompHeaderAccessor accessor) {
         Principal user = accessor.getUser();
         if (user instanceof StompPrincipal principal) {
             return principal.userId();
         }
-        // CONNECT must precede SUBSCRIBE and always sets a StompPrincipal; this is a defensive guard.
         throw new MessagingException("Unauthenticated STOMP session");
     }
 }

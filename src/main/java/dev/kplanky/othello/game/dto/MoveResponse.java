@@ -4,9 +4,8 @@ import dev.kplanky.othello.domain.Move;
 import dev.kplanky.othello.engine.Player;
 
 /**
- * One move in the ordered history returned by {@code GET /api/games/{id}/moves} (spec §9). A
- * placement carries its {@code position} (0..63) and the {@code flippedMask} it captured; a pass has
- * a {@code null} position, {@code pass = true}, and a zero mask.
+ * A placement records its square (0–63) and a mask of flipped discs. A pass has a null position and
+ * a zero mask.
  */
 public record MoveResponse(int moveNumber, Player player, Integer position, boolean pass, long flippedMask) {
 

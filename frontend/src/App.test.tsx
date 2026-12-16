@@ -3,8 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import App from './App';
 import type { GameState, User } from './types';
 
-// Mock the API boundary so App's boot flow (rehydrate user → discover in-progress game) runs without
-// a server. Child screens are stubbed below so this suite tests only App's top-level routing.
+// Stub the API and screens to isolate session and game restoration.
 vi.mock('./api', () => ({
   getToken: vi.fn(() => 'tok'),
   me: vi.fn(),
@@ -14,7 +13,6 @@ vi.mock('./api', () => ({
 }));
 import { getGame, listGames, me } from './api';
 
-// Stub the three top-level screens with identifiable markers so we can assert which one App renders.
 vi.mock('./Auth', () => ({ default: () => <div>AUTH</div> }));
 vi.mock('./Lobby', () => ({ default: () => <div>LOBBY</div> }));
 vi.mock('./GameView', () => ({
@@ -67,7 +65,7 @@ describe('App boot routing', () => {
   it('prefers a live PvP match over a vs-AI game (that is the one you are locked into)', async () => {
     const ai = game('a1', 'HUMAN_VS_AI');
     const pvp = game('p1', 'HUMAN_VS_HUMAN');
-    // List order puts the AI game first; the PvP game must still win.
+    // Put the bot game first to verify that PvP takes priority over list order.
     vi.mocked(listGames).mockResolvedValue([ai, pvp]);
     vi.mocked(getGame).mockResolvedValue(pvp);
 
@@ -90,8 +88,7 @@ describe('App boot routing', () => {
   });
 
   it('stays in the lobby after leaving a vs-AI game (still IN_PROGRESS but no marker)', async () => {
-    // The bot game is still in progress server-side, but the user went back to the lobby (no marker),
-    // so a refresh must NOT drag them back into it.
+    // Returning to the lobby clears the tab's marker while the bot game stays active.
     vi.mocked(listGames).mockResolvedValue([game('a1', 'HUMAN_VS_AI')]);
 
     render(<App />);

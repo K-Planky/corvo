@@ -16,15 +16,8 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Strength-ordering guard for the difficulty ladder (spec §7): the tiers must actually get stronger,
- * or a future tuning tweak could silently invert Easy and Hard. Full games are played engine-vs-engine
- * through {@link BotEngine}'s real per-tier searches with a seeded {@code RandomGenerator}, so the
- * playoff is deterministic, no wall-clock flakiness (the one timed tier, Hard, gets a budget so
- * generous the clock can never fire; its depth cap is the terminator, and a capped depth-5 search
- * finishes in milliseconds).
- *
- * <p>This is deliberately a majority assertion, not all-games: the blunder epsilon exists precisely
- * so a weaker tier occasionally lands a lucky game.
+ * Play seeded games with both colours to check that Medium and Hard outperform Easy. Medium
+ * occasionally chooses a random move, so the test allows some losses.
  */
 class BotDifficultyLadderTest {
 
@@ -86,12 +79,7 @@ class BotDifficultyLadderTest {
         return Long.bitCount(state.discs(aSide)) - Long.bitCount(state.discs(aSide.opponent()));
     }
 
-    /**
-     * Default tier tuning, but Hard's clock made so generous it can never fire mid-playoff: the
-     * depth cap is Hard's real strength limiter and terminates every move in milliseconds, so with
-     * the clock out of the picture Hard's play, and therefore the whole seeded playoff, is
-     * deterministic. The sync-think cap is raised to match so it doesn't clamp the budget back down.
-     */
+    /** Raise both time limits so Hard reliably finishes its configured search depth. */
     private static BotProperties deterministicHardProperties() {
         return new BotProperties(
                 null, null,

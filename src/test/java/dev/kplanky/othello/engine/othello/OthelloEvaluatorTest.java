@@ -10,11 +10,8 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Phase-aware evaluation (spec §7, M6 rung 4). Proves the four behaviours the Done-when names:
- * corner-heavy positions score high; sitting next to an <em>empty</em> corner is penalised (and the
- * penalty lifts once the corner is settled); and the mobility vs. parity weights shift from
- * opening to endgame. Also pins the zero-sum antisymmetry the search relies on and a search-wiring
- * sanity check.
+ * Checks corner control, penalties near empty corners and the shift from mobility to disc count as
+ * the board fills. Switching sides must negate the score at every phase.
  */
 class OthelloEvaluatorTest {
 
@@ -24,8 +21,6 @@ class OthelloEvaluatorTest {
     private static long sq(int square) {
         return 1L << square;
     }
-
-    // --- Corner occupancy scores high -----------------------------------------------------------
 
     @Test
     void owningACornerScoresHigherThanAQuietSquare() {
@@ -38,8 +33,6 @@ class OthelloEvaluatorTest {
                 .isGreaterThan(evaluator.evaluate(withoutCorner, Player.BLACK))
                 .isPositive();
     }
-
-    // --- Corner-adjacency penalty (only while the corner is empty) ------------------------------
 
     @Test
     void sittingOnAnXSquareNextToAnEmptyCornerIsPenalised() {
@@ -62,8 +55,6 @@ class OthelloEvaluatorTest {
         assertThat(evaluator.evaluate(cornerOwned, Player.BLACK))
                 .isGreaterThan(evaluator.evaluate(cornerEmpty, Player.BLACK));
     }
-
-    // --- Phase-shifting weights -----------------------------------------------------------------
 
     @Test
     void mobilityDominatesTheOpeningAndParityDominatesTheEndgame() {
@@ -98,8 +89,6 @@ class OthelloEvaluatorTest {
         }
     }
 
-    // --- Zero-sum antisymmetry (the property the search depends on) -----------------------------
-
     @Test
     void evaluationIsExactlyAntisymmetricAcrossPerspectives() {
         Random rng = new Random(20260629L);
@@ -111,8 +100,6 @@ class OthelloEvaluatorTest {
         }
     }
 
-    // --- Wires into the generic search ----------------------------------------------------------
-
     @Test
     void drivesTheAlphaBetaSearchToALegalMove() {
         OthelloState initial = rules.initialState();
@@ -120,8 +107,6 @@ class OthelloEvaluatorTest {
                 .bestMove(initial);
         assertThat(rules.getLegalMoves(initial)).contains(move);
     }
-
-    // --- Helpers --------------------------------------------------------------------------------
 
     /** A legal position reached by playing {@code plies} uniformly random legal moves (auto-passing). */
     private OthelloState randomPosition(Random rng, int plies) {

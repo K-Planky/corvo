@@ -5,11 +5,7 @@ import static org.assertj.core.api.Assertions.within;
 
 import org.junit.jupiter.api.Test;
 
-/**
- * Unit tests for the pure Elo arithmetic (spec §8). Covers the expected-score curve and the
- * win/draw/loss deltas, including the asymmetry that makes the rating meaningful: a favourite gains
- * little for an expected win but pays heavily for an upset loss.
- */
+/** A favourite gains little for an expected win and loses more for an upset. */
 class EloTest {
 
     @Test

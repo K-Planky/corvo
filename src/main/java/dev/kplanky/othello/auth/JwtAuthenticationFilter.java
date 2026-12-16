@@ -15,11 +15,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Authenticates requests carrying a {@code Authorization: Bearer <jwt>} header (spec §10). A valid
- * token populates the {@link SecurityContextHolder} with the verified principal; a missing or
- * invalid token leaves the context empty, so a protected endpoint then rejects the request with
- * {@code 401} via the configured entry point. The filter never rejects on its own, that keeps
- * public endpoints reachable regardless of a malformed token.
+ * Populates the security context for valid bearer tokens. Missing or invalid tokens leave the
+ * request anonymous so public endpoints remain accessible. The entry point handles HTTP 401 for
+ * protected routes.
  */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -47,8 +45,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (Exception e) {
-                // Malformed/expired/wrong-key token: stay unauthenticated. The entry point 401s any
-                // request that actually needed authentication.
+                // Leave authorization to the security filter chain.
                 SecurityContextHolder.clearContext();
             }
         }

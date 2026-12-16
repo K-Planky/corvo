@@ -12,12 +12,8 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Move ordering (spec §7, M6 rung 3b). Two things are proven: (1) the ordering itself ranks squares
- * the way the spec describes, corners first, the corner-adjacent X-square last; and (2) the payoff,
- * feeding that ordering to {@link AlphaBetaSearch} makes it visit <b>strictly fewer</b> nodes than
- * the unordered baseline across a fixed suite, while still returning a move of the <b>same value</b>
- * (ordering is a pure performance hint, so it may pick a different equally-optimal move but never a
- * worse one).
+ * Checks the square priorities and compares node counts at equal search depth. Ties may produce
+ * different moves, so compare position values.
  */
 class MoveOrderingTest {
 
@@ -29,8 +25,6 @@ class MoveOrderingTest {
             (state, perspective) -> state.count(perspective) - state.count(perspective.opponent());
 
     private static final int A1 = 0, B2 = 9, D3 = 19, A2 = 8, H8 = 63;
-
-    // --- The ordering ranks squares as the spec describes ---------------------------------------
 
     @Test
     void cornersComeFirstAndXSquaresLast() {
@@ -53,8 +47,6 @@ class MoveOrderingTest {
         assertThat(ordering.order(null, one)).isSameAs(one); // no needless copy/sort
         assertThat(ordering.order(null, List.of())).isEmpty();
     }
-
-    // --- The payoff: ordered alpha-beta prunes more, for the same value -------------------------
 
     @Test
     void orderedAlphaBetaVisitsStrictlyFewerNodesAcrossAFixedSuiteForTheSameValue() {
@@ -94,8 +86,6 @@ class MoveOrderingTest {
         // *every* one: a small endgame tree with few replies has little or nothing left to prune.)
         assertThat(strictlyFewer).isGreaterThan(suite.size() / 2);
     }
-
-    // --- Helpers --------------------------------------------------------------------------------
 
     /** A deterministic suite: the opening plus seeded mid-game positions (each with a move to make). */
     private List<OthelloState> fixedSuite() {

@@ -12,11 +12,8 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
- * A registered player (spec §5). Holds credentials, the real Elo rating, and denormalized W/L/D
- * counters. Bots are <em>not</em> users, they live as an enum on {@link Game} (§5).
- *
- * <p>Mapped to table {@code users} ({@code user} is a reserved word in Postgres). Maps against the
- * Flyway-managed schema in {@code V2__core_schema.sql} with {@code ddl-auto=validate}.
+ * A registered player's credentials, Elo and cumulative PvP results. Bot seats are recorded on
+ * {@link Game}.
  */
 @Entity
 @Table(name = "users")
@@ -91,11 +88,7 @@ public class User {
         this.eloRating = eloRating;
     }
 
-    /**
-     * Records a finished game's outcome on the denormalized counters (spec §5). Elo is updated
-     * separately (see {@code GameService}'s rating update, §8); these W/L/D + games-played counters
-     * are maintained here.
-     */
+    /** Updates games played and the outcome counters. The service updates Elo separately. */
     public void recordWin() {
         gamesPlayed++;
         wins++;

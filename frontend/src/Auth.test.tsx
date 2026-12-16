@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import Auth from './Auth';
 import type { AuthResponse } from './types';
 
-// Mock the API boundary so the test exercises the form's client-side logic without a server.
 vi.mock('./api', () => ({
   register: vi.fn(),
   login: vi.fn(),

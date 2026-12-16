@@ -5,10 +5,8 @@ import dev.kplanky.othello.engine.othello.OthelloState;
 import org.springframework.stereotype.Component;
 
 /**
- * Maps between the engine's immutable {@link OthelloState} and the denormalized board columns on the
- * {@link Game} entity (spec §5 board representation). The two bitboards plus the side to move are the
- * persisted position. The {@code consecutive_passes} column (V3) completes the snapshot, so the
- * mapping is a clean round-trip in both directions with no out-of-band state.
+ * Maps the stored bitboards, turn and consecutive passes to and from an immutable
+ * {@link OthelloState}. Resuming a game requires no replay.
  */
 @Component
 public class GameStateMapper {

@@ -24,9 +24,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
 /**
- * Elo overhaul (spec §8): vs-AI games are unrated practice. A terminal vs-AI game ends and sets its
- * status, but leaves no competitive trace, the human's Elo is unchanged, no {@link RatingHistory} row
- * is written, and W/L/D / games-played stay zero. (PvP rating is covered by the WebSocket PvP tests.)
+ * Finishing a practice game records the result without changing Elo, rating history or PvP totals.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)

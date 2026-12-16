@@ -10,12 +10,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
- * Surfaces user-facing reasons for handled failures as a JSON {@link ApiError} body.
- *
- * <p>Auth exceptions carry deliberately user-safe, contextless copy (e.g. "invalid username or
- * password"), so the client should show it verbatim. Game/move exceptions are <em>not</em> handled
- * here on purpose: their messages embed internal game ids and read like debug text, so the client
- * maps the HTTP status to screen-appropriate copy instead.
+ * Returns user-facing authentication and validation messages as {@link ApiError}. Game exceptions
+ * include internal IDs, so the client translates their HTTP status instead.
  */
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -30,7 +26,7 @@ public class ApiExceptionHandler {
         return body(HttpStatus.CONFLICT, ex.getMessage());
     }
 
-    /** Bean-validation failures (@Valid request bodies), return the first field's reason. */
+    /** Report the first field error for an invalid request body. */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException ex) {
         FieldError first = ex.getBindingResult().getFieldError();

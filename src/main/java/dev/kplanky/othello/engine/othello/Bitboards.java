@@ -3,14 +3,10 @@ package dev.kplanky.othello.engine.othello;
 import java.util.function.LongUnaryOperator;
 
 /**
- * Bitboard direction shifts for the {@code row*8+col}, {@code a1=0} layout (spec §5/§6).
- *
- * <p>Each shift moves every disc one square in a compass direction. Horizontal and diagonal shifts
- * mask out the file that would otherwise wrap across the board edge: shifting "east" (col+1) by one
- * bit turns an h-file disc into the a-file of the next row, so the result is masked with
- * {@link #NOT_A_FILE}; westward shifts are masked with {@link #NOT_H_FILE}. Vertical shifts cannot
- * wrap, bits shifted past the ends of the 64-bit board simply disappear. Masking out this
- * wraparound is the load-bearing edge correctness the spec calls out.
+ * Shifts bitboards one square at a time with {@code a1 = 0} and index {@code row * 8 + col}.
+ * Eastward shifts can wrap an h-file disc onto the next row's a-file, so they mask the result with
+ * {@link #NOT_A_FILE}. Westward shifts use {@link #NOT_H_FILE}. Vertical shifts discard bits beyond
+ * the board naturally.
  */
 final class Bitboards {
 

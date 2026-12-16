@@ -12,16 +12,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Negamax full-width search (spec §7, M6 rung 2). Two things are proven: (1) <b>correctness</b>,
- * negamax returns the same move as an independent textbook min/max reference across many positions
- * and depths, plus a hand-checked shallow fixture; and (2) the <b>node-count baseline</b> that the
- * next rung (alpha-beta) must beat, pinned on the initial position where the tree is hand-countable.
+ * Cross-checks negamax against an independent minimax implementation. The opening position provides
+ * a hand-countable baseline for pruning tests.
  */
 class NegamaxSearchTest {
 
     private final OthelloRules rules = new OthelloRules();
 
-    /** Disc parity from {@code perspective}'s view, a simple, exactly-reasoned-about evaluator. */
+    /** Use disc difference so the expected scores can be checked by hand. */
     private static final Evaluator<OthelloState> PARITY =
             (state, perspective) -> state.count(perspective) - state.count(perspective.opponent());
 
@@ -29,13 +27,10 @@ class NegamaxSearchTest {
         return 1L << square;
     }
 
-    // --- Correctness: hand-checked shallow position ---------------------------------------------
-
     @Test
     void depthOneNegamaxPicksTheKnownOptimalMove() {
-        // Same fixture as the seam test: Black to move with exactly two legal moves,
-        //   a1 (square 0) flips 2 discs → parity +4;  f1 (square 5) flips 1 → parity +2.
-        // A 1-ply negamax maximising parity must choose a1.
+        // Black can play a1 for two flips and a disc lead of four, or f1 for one flip and a lead of
+        // two.
         long black = bit(3) | bit(7);            // d1, h1
         long white = bit(1) | bit(2) | bit(6);   // b1, c1, g1
         OthelloState state = new OthelloState(black, white, Player.BLACK, 0);
@@ -44,8 +39,6 @@ class NegamaxSearchTest {
         OthelloMove best = new NegamaxSearch<>(rules, PARITY, 1).bestMove(state);
         assertThat(best.square()).isEqualTo(0);
     }
-
-    // --- Correctness: cross-check against an independent textbook minimax ------------------------
 
     @Test
     void negamaxAgreesWithTextbookMinimaxAcrossRandomPositionsAndDepths() {
@@ -69,10 +62,8 @@ class NegamaxSearchTest {
 
     @Test
     void internalForcedPassIsTraversedNotMishandled() {
-        // Find a reachable position whose side to move has a legal move that hands the opponent a
-        // non-terminal position with *no* legal move (a forced pass inside the search tree). A
-        // depth-2 search from there must walk through GameRules.pass without throwing and still
-        // match the reference.
+        // Find a position that forces a pass below the root so the search must advance the turn
+        // itself.
         Random rng = new Random(7L);
         boolean covered = false;
         for (int i = 0; i < 5000 && !covered; i++) {
@@ -95,8 +86,6 @@ class NegamaxSearchTest {
         assertThat(covered).as("a tree-internal forced pass was actually exercised").isTrue();
     }
 
-    // --- Node-count baseline (hand-countable on the initial position) ---------------------------
-
     @Test
     void nodeCountBaselineIsHandCountableOnTheInitialPosition() {
         // Black has 4 opening moves; after any of them White always has exactly 3 replies.
@@ -118,8 +107,6 @@ class NegamaxSearchTest {
         assertThat(d3.nodesEvaluated()).isGreaterThan(16);
     }
 
-    // --- Contract -------------------------------------------------------------------------------
-
     @Test
     void bestMoveRejectsAPositionWithNoLegalMove() {
         OthelloState noMoves = new OthelloState(bit(0) | bit(1), 0L, Player.BLACK, 0);
@@ -137,8 +124,6 @@ class NegamaxSearchTest {
         assertThatThrownBy(() -> new NegamaxSearch<>(rules, PARITY, 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
-
-    // --- Helpers --------------------------------------------------------------------------------
 
     private List<Integer> squares(List<OthelloMove> moves) {
         return moves.stream().map(OthelloMove::square).sorted().toList();
@@ -160,9 +145,8 @@ class NegamaxSearchTest {
     }
 
     /**
-     * Independent textbook minimax: a global, Black-relative position value with explicit max nodes
-     * (Black to move) and min nodes (White to move). Deliberately <em>not</em> negamax, so it is a
-     * genuine cross-check rather than a re-implementation of the code under test.
+     * Use Black's perspective throughout this independent minimax reference. Black maximizes the
+     * score and White minimizes it.
      */
     private OthelloMove referenceBestMove(OthelloState state, int depth) {
         Player toMove = rules.currentPlayer(state);

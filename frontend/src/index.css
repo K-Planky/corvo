@@ -1,6 +1,5 @@
 html {
-  /* Always reserve the scrollbar gutter so a scrollbar toggling between screens/states never nudges
-     the centered layout sideways. */
+  /* Keep the centered layout steady when a scrollbar appears. */
   scrollbar-gutter: stable;
 }
 
@@ -37,13 +36,12 @@ body {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  /* Center the content block in the viewport (a lone auto-row grid otherwise sits at the top,
-     leaving dead space below, most visible on the game screen). */
+  /* Keep the top of oversized content reachable on short screens. */
   align-content: safe center;
   padding: 1.5rem;
 }
 
-/* ---- shared bits ---- */
+/* Shared controls */
 
 .card {
   background: var(--panel);
@@ -146,7 +144,7 @@ body {
   font-size: 0.9rem;
 }
 
-/* ---- auth ---- */
+/* Authentication */
 
 .auth {
   width: min(380px, 92vw);
@@ -193,7 +191,7 @@ body {
   font-size: 0.9rem;
 }
 
-/* ---- lobby ---- */
+/* Lobby */
 
 .lobby {
   width: min(460px, 94vw);
@@ -247,7 +245,6 @@ body {
 }
 
 .chip {
-  /* Unselected pills read as buttons (filled + a clear border), not disabled text. */
   border: 1px solid #3a4a5c;
   background: var(--panel-2);
   color: var(--text);
@@ -256,11 +253,10 @@ body {
   font-size: 0.9rem;
   cursor: pointer;
   user-select: none;
-  /* Snappy: fast colour change, no transform (no press bounce). */
   transition: background 0.08s ease, border-color 0.08s ease;
 }
 
-/* Hover only the unselected pills, so it never overrides the selected (teal) state. */
+/* Hover must preserve the selected colour. */
 .chip:not(.chip-on):hover {
   border-color: #4a5b6e;
   background: #2b3947;
@@ -312,7 +308,6 @@ body {
   background: #2b3947;
 }
 
-/* Low-emphasis destructive action sitting beside a resume row. */
 .game-delete {
   flex: none;
   background: none;
@@ -334,14 +329,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- game ---- */
+/* Game */
 
 .game {
-  /* Single knob for the whole play area. The board fills this width, and the scoreboard/banner
-     dimensions below are derived from it as `calc(var(--play) * factor)` (factors chosen so the look
-     is unchanged at the old 520px), so bumping this one value zooms the board *and* its chrome
-     together and proportionally, instead of the board growing while the fixed-size chrome only
-     widens. Capped at 96vw so it still shrinks to fit narrow screens. */
+  /* Scale the board, scoreboard and banner together on narrow screens. */
   --play: min(600px, 96vw);
   width: var(--play);
   display: grid;
@@ -372,7 +363,6 @@ body {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  /* Scales with the play area (see --play on .game). */
   padding: calc(var(--play) * 0.0185) calc(var(--play) * 0.0277);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -396,8 +386,7 @@ body {
   color: var(--muted);
 }
 
-/* PvP turn clock (M10): sits to the right of the disc count, tabular so digits don't jitter as they
-   tick. `margin-left: auto` right-aligns it; a following .score-you (also auto) then trails it. */
+/* Tabular digits keep the clock width stable as it ticks. */
 .score-clock {
   margin-left: auto;
   font-size: calc(var(--play) * 0.032);
@@ -417,8 +406,6 @@ body {
   justify-content: center;
   gap: 0.5rem;
   font-weight: 600;
-  /* Slimmer status strip (was a chunky full-pad slab that read like a disabled button). Font and
-     padding scale with the play area (--play on .game). */
   font-size: calc(var(--play) * 0.0308);
   padding: calc(var(--play) * 0.0123) calc(var(--play) * 0.0246);
   border-radius: 999px;
@@ -426,21 +413,18 @@ body {
   border: 1px solid var(--line);
 }
 
-/* The terminal win/lose/draw banner keeps the fuller pill look. */
 .banner-result {
   padding: calc(var(--play) * 0.0169) calc(var(--play) * 0.0246);
 }
 
-/* Higher specificity than .disc (which sets width: 76%) so the swatch stays a small dot; scales with
-   the play area (--play on .game). */
+/* Override .disc sizing for the turn indicator. */
 .banner .turn-dot {
   width: calc(var(--play) * 0.0288);
   height: calc(var(--play) * 0.0288);
   flex: none;
 }
 
-/* Fixed width (fits the longest label, "Bot is thinking…") so the centered strip never reflows as
-   the turn text changes, that width change was the per-turn "bounce". */
+/* Reserve space for the longest turn label so the centered banner stays still. */
 .banner-text {
   min-width: 9.5em;
   text-align: center;
@@ -462,15 +446,14 @@ body {
   border-color: rgba(241, 196, 83, 0.4);
 }
 
-/* PvP opponent-disconnect notice (M11.2): a muted amber strip shown above the board during the grace
-   window; the board stays interactive (the clock keeps running). */
+/* Keep the board interactive during the reconnect grace period. */
 .banner-warn {
   color: var(--gold);
   border-color: rgba(241, 196, 83, 0.4);
   background: rgba(241, 196, 83, 0.08);
 }
 
-/* ---- board ---- */
+/* Board */
 
 .board-frame {
   background: var(--felt-line);
@@ -482,8 +465,7 @@ body {
 .board {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  /* Constrain rows too, else empty rows collapse and disc rows grow, the board's cells must stay a
-     fixed 8x8 of equal squares regardless of what's placed. */
+  /* Keep empty and occupied rows the same height. */
   grid-template-rows: repeat(8, 1fr);
   gap: 2px;
   background: var(--felt-line);
@@ -518,8 +500,6 @@ body {
 
 .disc-black {
   background: radial-gradient(circle at 35% 30%, #4a4a4a, #0c0c0c 70%);
-  /* A soft drop shadow lifts the disc off the felt; the inset rim defines its edge so black discs
-     don't merge with the dark grid lines. */
   box-shadow: 0 3px 6px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
 
@@ -529,12 +509,10 @@ body {
 }
 
 .disc-sm {
-  /* Scoreboard swatch, scales with the play area (--play on .game). */
   width: calc(var(--play) * 0.0346);
   height: calc(var(--play) * 0.0346);
 }
 
-/* A freshly placed disc pops in. */
 .disc-pop {
   animation: disc-pop 220ms ease-out;
 }
@@ -551,8 +529,7 @@ body {
   }
 }
 
-/* A captured disc flips from its old colour (front face) to its new one (back face). The wrapper
-   sizes/positions the disc and owns the 3D perspective; the flipper inside it does the rotating. */
+/* Keep the perspective on the wrapper while the disc rotates inside it. */
 .flip-wrap {
   position: relative;
   width: 76%;
@@ -560,17 +537,13 @@ body {
   perspective: 320px;
 }
 
-/* The disc's drop shadow, on a layer that never rotates so it's present in every phase of the flip
-   (waiting, flipping, resting) rather than only while a shadowed face happens to be front-facing.
-   Matches the static .disc drop; a single neutral opacity reads fine for both colours. */
+/* A separate shadow stays visible even when the rotating faces are edge-on. */
 .flip-shadow {
   position: absolute;
   inset: 0;
   border-radius: 50%;
   box-shadow: 0 3px 6px rgba(0, 0, 0, 0.5);
-  /* Narrow the shadow to match the disc's apparent width through the flip, so its hollow circle
-     isn't exposed behind the edge-on disc. Shares the flipper's delay (set inline) so they stay in
-     lockstep across the cascade. */
+  /* Match the flip duration and delay so the shadow follows the disc's apparent width. */
   animation: shadow-squash 450ms ease-in-out both;
 }
 
@@ -580,8 +553,6 @@ body {
     transform: scale(1, 1);
   }
   50% {
-    /* Width narrows with the edge-on disc but keeps a faint sliver; height eases in a touch so the
-       shadow shrinks overall rather than vanishing. */
     transform: scale(0.2, 0.9);
   }
 }
@@ -590,8 +561,7 @@ body {
   position: absolute;
   inset: 0;
   transform-style: preserve-3d;
-  /* `both`: during a cascade's stagger delay the disc holds its old colour (the from-state) until
-     its flip fires, then stays on the new colour. */
+  /* Keep the old colour during the delay and the new one after the flip. */
   animation: disc-flip 450ms ease-in-out both;
 }
 
@@ -607,9 +577,7 @@ body {
   transform: rotateY(180deg);
 }
 
-/* The faces carry only their surface rim (the inset highlight/shading that defines the disc edge);
-   the drop shadow comes from .flip-shadow above. Overriding here drops the outer drop shadow that
-   .disc-black/.disc-white set, so it isn't doubled against the layer's. */
+/* Keep only the inset rim on each face. The drop shadow comes from .flip-shadow. */
 .flipper .face.disc-black {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
@@ -628,13 +596,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* Honor the preference: drop the spin/pop (motion), but keep a motion-free crossfade so a
-     placement or capture is still visibly acknowledged rather than snapping instantly. */
+  /* Fade in the new colour without rotating or scaling the disc. */
   .flipper {
     animation: none;
     transform: rotateY(180deg);
   }
-  /* No flip to track, keep the shadow at full width. */
   .flip-shadow {
     animation: none;
   }
@@ -673,16 +639,11 @@ body {
   justify-content: center;
   align-items: center;
   gap: 0.75rem;
-  /* Reserve one button's height so the row holds the same height whether it's empty, showing
-     "Pass", or showing "Back to lobby". The page is vertically centered, so a row that grew from
-     nothing would shove the whole board upward each time Pass appears. */
+  /* Reserve a row so showing the Pass button cannot shift the centered board. */
   min-height: 2.4rem;
 }
 
-/* Pin the action buttons to exactly the reserved height. With the default content-box sizing a
-   .btn renders ~2.46rem tall (padding + border + line-height), overflowing the 2.4rem reserve by
-   ~1px and nudging the centered layout up when Pass appears. Fixing the height (border-box, padding
-   absorbed by flex centering) makes button == reserve, so the row never changes size. */
+/* Include padding and borders in the reserved height. */
 .actions .btn {
   box-sizing: border-box;
   height: 2.4rem;

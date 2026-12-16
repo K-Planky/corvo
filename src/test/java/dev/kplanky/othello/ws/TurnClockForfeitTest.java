@@ -46,15 +46,9 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M10.1 acceptance (spec §15): the PvP turn clock is server-authoritative. A player whose time bank
- * runs out on their turn is forfeited by the server-side sweep, a rated win for the opponent, and the
- * result is pushed over WebSocket as {@code GAME_OVER}. A game with time left is untouched, a move that
- * lands before the sweep cancels the forfeit (the server re-checks under the transaction), and vs-AI
- * games carry no clock and are never swept.
- *
- * <p>The background {@code @Scheduled} trigger is disabled suite-wide (Surefire sets {@code
- * pvp.clock.scheduler-enabled=false}); the tests drive {@link TurnClockService#sweep()} directly and
- * backdate {@code turnStartedAt} to make the clock deterministic without sleeping.
+ * Backdate the turn start and invoke {@link TurnClockService#sweep()} directly to test rated
+ * forfeits and game-over notifications without waiting for a timer. A move committed before the
+ * sweep can change which clock is running.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -193,8 +187,6 @@ class TurnClockForfeitTest {
 
         assertThat(games.findById(vsAi).orElseThrow().getStatus()).isEqualTo(GameStatus.IN_PROGRESS);
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Account(UUID id, String token) {}
 

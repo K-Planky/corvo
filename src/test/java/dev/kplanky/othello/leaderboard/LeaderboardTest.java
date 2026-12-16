@@ -21,11 +21,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
-/**
- * M7.2 acceptance (spec §8/§9): the leaderboard is built by the Postgres window-function query,
- * correct {@code RANK} ordering (ties share a rank), {@code PERCENT_RANK} oriented higher = better
- * (not shipped inverted), filtered to {@code games_played > 0}, and readable without auth.
- */
+/** Verifies competition ranks, percentile direction and eligibility using the PostgreSQL query. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -51,9 +47,7 @@ class LeaderboardTest {
 
     @BeforeEach
     void setUp() {
-        // Clear the child tables before users: games/rating_history reference users by FK, and a
-        // prior game-creating test class may have left rows that would block users.deleteAll()
-        // (test execution order isn't guaranteed, so don't assume a clean games table).
+        // Delete child rows first because other tests share this database.
         ratings.deleteAll();
         moves.deleteAll();
         games.deleteAll();
@@ -93,8 +87,7 @@ class LeaderboardTest {
         assertThat(board.get(2).rank()).isEqualTo(2);
         assertThat(board.get(3).rank()).isEqualTo(4);
 
-        // Percentile oriented higher = better: top player ≈ 100, bottom ≈ 0 (not inverted).
-        // (1 - PERCENT_RANK()) * 100 over 4 rows: rank 1 → 100, rank 2 → 66.67, rank 4 → 0.
+        // With four players, the tied second-place players both get a percentile of 66.67.
         assertThat(board.get(0).percentile()).isCloseTo(100.0, within(1e-6));
         assertThat(board.get(1).percentile()).isCloseTo(200.0 / 3.0, within(1e-6));
         assertThat(board.get(3).percentile()).isCloseTo(0.0, within(1e-6));
@@ -111,7 +104,7 @@ class LeaderboardTest {
         List<LeaderboardEntry> board = leaderboard.leaderboard();
 
         assertThat(board).hasSize(100);
-        // Highest rating first, and the cut-off row is the 101st-best (rating 1001, not 1000).
+        // The hundredth player has rating 1001. The player rated 1000 falls outside the limit.
         assertThat(board.get(0).rating()).isEqualTo(1100);
         assertThat(board.get(99).rating()).isEqualTo(1001);
     }

@@ -39,13 +39,9 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M11.2 acceptance (spec §15): the opponent-disconnect policy. A real STOMP disconnect fires {@code
- * OPPONENT_DISCONNECTED} and arms a grace timer; a reconnect within grace fires {@code
- * OPPONENT_RECONNECTED} and resumes the game untouched; a lapse forfeits the absent player, a rated
- * win for the present player (the documented policy), and pushes {@code GAME_OVER}. The background
- * sweep is disabled suite-wide (pom Surefire {@code pvp.disconnect.scheduler-enabled=false}); the lapse
- * is driven deterministically via {@link DisconnectPolicyService#sweep(Instant)} with a {@code now}
- * past the armed deadline, so no test sleeps on the real grace window.
+ * Checks presence events and rated forfeits after a STOMP disconnect. The scheduler is disabled so
+ * the test can advance {@link DisconnectPolicyService#sweep(Instant)} past the deadline without
+ * sleeping.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -146,8 +142,6 @@ class OpponentDisconnectPolicyTest {
         Map<String, Object> over = pollUntilType(bobTopic, "GAME_OVER");
         assertThat(state(over).get("status")).isEqualTo("WHITE_WON");
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Account(UUID id, String token) {}
 

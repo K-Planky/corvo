@@ -4,7 +4,6 @@ import GameView from './GameView';
 import type { GameState, User } from './types';
 import type { GameEvent } from './ws';
 
-// Mock the API + WS boundaries the same way as GameView.test.tsx, but drive a human-vs-human game.
 vi.mock('./api', () => ({
   submitMove: vi.fn(),
   getGame: vi.fn(),
@@ -32,8 +31,7 @@ function openingCells(): string {
   return c.join('');
 }
 
-// A human-vs-human game where the signed-in user plays White; Black (the opponent) moves first, so on
-// mount it is the opponent's turn. Both time banks seeded at 2:00 (M10). botSide/botDifficulty null.
+// The viewer plays White, so the opponent's clock starts first.
 const PVP: GameState = {
   id: 'p1',
   opponentType: 'HUMAN_VS_HUMAN',
@@ -87,15 +85,12 @@ describe('GameView (PvP)', () => {
   it('derives the viewer side from player ids and labels the opponent', async () => {
     const { container } = render(<GameView initial={PVP} user={USER} onExit={() => {}} />);
 
-    // Viewer plays White (second score); the opponent (Black) is the first score.
     const scores = container.querySelectorAll('.scoreboard .score');
     expect(scores[1]).toHaveTextContent('you');
     expect(scores[0]).not.toHaveTextContent('you');
 
-    // Opponent's turn ⇒ the PvP waiting label (not "Bot is thinking…").
     expect(screen.getByText('Waiting for opponent…')).toBeInTheDocument();
 
-    // Opponent labelled by the fetched username.
     await waitFor(() => expect(getUserStats).toHaveBeenCalledWith('opp'));
     await waitFor(() => expect(screen.getByText(/vs bob/)).toBeInTheDocument());
   });
@@ -135,8 +130,7 @@ describe('GameView (PvP)', () => {
   });
 
   it('surfaces a no-move terminal (timeout/disconnect lapse) as a forfeit result', async () => {
-    // Start mid-game at moveCount 5, opponent (Black) to move. Their clock lapses: a GAME_OVER arrives
-    // at the SAME moveCount (no move played) with the viewer (White) winning.
+    // A timeout ends the game at move five without adding a sixth move.
     const live: GameState = { ...PVP, moveCount: 5 };
     render(<GameView initial={live} user={USER} onExit={() => {}} />);
 
@@ -174,10 +168,8 @@ describe('GameView (PvP)', () => {
     const live: GameState = { ...PVP, moveCount: 5 };
     render(<GameView initial={live} user={USER} onExit={() => {}} />);
 
-    // Locked in: no lobby exit while the PvP game is in progress.
     expect(screen.queryByRole('button', { name: /lobby/i })).not.toBeInTheDocument();
 
-    // A terminal state releases the player, an exit control returns.
     act(() =>
       pushEvent({
         type: 'GAME_OVER',
@@ -195,7 +187,7 @@ describe('GameView (PvP)', () => {
     await waitFor(() => expect(getUserStats).toHaveBeenCalled());
     expect(screen.queryByText(/disconnected/i)).not.toBeInTheDocument();
 
-    // The presence event carries the unchanged state; it must only toggle the notice, not the board.
+    // Presence events carry the same board and should only toggle the notice.
     act(() => pushEvent({ type: 'OPPONENT_DISCONNECTED', state: PVP }));
     expect(screen.getByText(/opponent disconnected/i)).toBeInTheDocument();
     expect(screen.getAllByText('2')).toHaveLength(2); // board (disc counts) unchanged

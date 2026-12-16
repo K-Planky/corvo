@@ -22,11 +22,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
-/**
- * M3.2 acceptance (spec §10): {@code POST /api/auth/login} returns a signed JWT; the protected
- * {@code /api/ping} endpoint returns {@code 200} with a valid {@code Bearer} token and {@code 401}
- * with a missing or invalid one.
- */
+/** Exercises login and bearer authentication through the HTTP filter chain. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -51,9 +47,7 @@ class AuthLoginAndJwtTest {
 
     @BeforeEach
     void clean() throws Exception {
-        // Clear the child tables that reference users before deleting users: a prior game-creating
-        // test class can leave games/moves/ratings rows (these tests share one Testcontainers
-        // Postgres and test order isn't guaranteed), which would otherwise block users.deleteAll().
+        // Delete child rows first because other tests share this database.
         ratings.deleteAll();
         moves.deleteAll();
         games.deleteAll();

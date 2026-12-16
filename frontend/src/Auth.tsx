@@ -1,6 +1,3 @@
-// Sign-in / register screen. On success it hands the authenticated user up to App; the JWT itself
-// is stashed by the api module. Toggling between the two modes just swaps which fields show.
-
 import { useState } from 'react';
 import { ApiError, login, register } from './api';
 import type { User } from './types';

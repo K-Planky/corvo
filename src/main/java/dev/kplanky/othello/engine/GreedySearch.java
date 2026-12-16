@@ -4,16 +4,8 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Minimal reference {@link Search}: a one-ply greedy that plays the legal move whose resulting
- * position the {@link Evaluator} scores highest for the side to move. It exists to prove the generic
- * seam is genuinely <em>wired</em>, it exercises every collaborator
- * ({@link GameRules#currentPlayer}, {@link GameRules#getLegalMoves}, {@link GameRules#applyMove},
- * {@link Evaluator#evaluate}) and compiles against any stub evaluator.
- *
- * <p>Originally a wiring reference outside the Milestone-6 AI ladder
- * (random → negamax → alpha-beta → iterative deepening), it is now also the core of the <b>Easy</b>
- * difficulty (spec §7): one greedy ply over the disc-count evaluator plays exactly like a beginner
- * who grabs the most flips, wrapped in {@link EpsilonRandomSearch} for the occasional random move.
+ * Evaluates each legal move one ply ahead from the mover's perspective. The Easy bot combines this
+ * search with disc counts and {@link EpsilonRandomSearch}.
  *
  * @param <S> the game state type
  * @param <M> the move type

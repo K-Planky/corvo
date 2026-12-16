@@ -15,30 +15,12 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 /**
- * The opponent-disconnect policy (spec §15, M11.2), the "underestimated trap" of PvP. Because the
- * board is server-authoritative in Postgres, a reconnecting client just re-fetches state (M11.1); the
- * real design work is what to do while a player is <em>gone</em>:
+ * Tracks reconnect deadlines for live PvP games in this server instance. Reconnecting cancels the
+ * pending forfeit. If the deadline expires while the player is offline, their opponent earns a
+ * rated win.
  *
- * <ul>
- *   <li>On a participant going offline ({@link #onUserOffline}), a grace timer of {@code
- *       pvp.disconnect.grace} is armed for each of their in-progress PvP games and {@code
- *       OPPONENT_DISCONNECTED} is pushed so the present player sees why the game paused.
- *   <li>If they return within grace ({@link #onUserOnline}), the timer is cancelled and {@code
- *       OPPONENT_RECONNECTED} is pushed, the game was never touched, so play simply resumes.
- *   <li>If grace lapses ({@link #sweep}), the absent player is <b>forfeited</b>, a rated win for the
- *       present player (the documented policy), reusing the same {@link GameService#forfeit} path as a
- *       turn-clock timeout so a player cannot escape a losing position by pulling the plug.
- * </ul>
- *
- * <p>Grace does <em>not</em> pause the turn clock (M10), the clock is server-authoritative like
- * everything else. If the absent player is on-turn, the clock sweep may forfeit them on time before
- * grace lapses; whichever fires first ends the game and the other sweep then sees a non-{@code
- * IN_PROGRESS} status and skips. Both resolutions are a rated loss for the offender, so the outcome is
- * consistent either way.
- *
- * <p>This holds the reusable logic and is always a bean; the {@code @Scheduled} trigger lives in
- * {@link DisconnectScheduler} (conditionally enabled) so tests drive {@link #sweep()} deterministically
- *, the same split as the turn-clock sweep. In-memory pending state is single-instance only (§15).
+ * <p>The turn clock keeps running during the grace period. Both sweeps check that the game is still
+ * active, and optimistic locking prevents competing outcomes from committing.
  */
 @Service
 public class DisconnectPolicyService {
@@ -51,7 +33,7 @@ public class DisconnectPolicyService {
     private final PresenceRegistry presence;
     private final PvpDisconnectProperties properties;
 
-    /** gameId → the armed forfeit (who is absent, and when their grace lapses). */
+    /** One pending disconnect per game. */
     private final ConcurrentHashMap<UUID, Pending> pending = new ConcurrentHashMap<>();
 
     private record Pending(UUID userId, Instant deadline) {}
@@ -70,14 +52,8 @@ public class DisconnectPolicyService {
     }
 
     /**
-     * A participant went offline: arm a grace timer for each of their in-progress PvP games.
-     *
-     * <p>Known limitation (a documented policy corner, not covered by the Done-when): if <em>both</em>
-     * players of a game disconnect, the second {@code put} overwrites the first, so the last to leave is
-     * the armed offender and the (also-absent) opponent is credited the rated win on lapse. This
-     * self-heals (the game ends, nothing leaks) and is consistent with the M10 turn clock, which
-     * likewise forfeits an on-turn absent player toward an absent opponent. A future refinement could
-     * withhold the forfeit until the beneficiary is actually present.
+     * Start a grace period for each active match. If both players disconnect, the second deadline
+     * replaces the first. The last player to leave can therefore forfeit to an offline opponent.
      */
     public void onUserOffline(UUID userId) {
         Instant deadline = Instant.now().plusMillis(properties.graceMs());
@@ -87,7 +63,7 @@ public class DisconnectPolicyService {
         }
     }
 
-    /** A participant returned: cancel any grace timer they own and resume those games untouched. */
+    /** Cancel this player's pending forfeits and notify the other participants. */
     public void onUserOnline(UUID userId) {
         pending.forEach((gameId, p) -> {
             if (p.userId().equals(userId) && pending.remove(gameId, p)) {
@@ -97,32 +73,22 @@ public class DisconnectPolicyService {
     }
 
     /**
-     * One pass over the armed grace timers: forfeit any whose deadline has lapsed while its player is
-     * still offline, and push the terminal state. Each game is claimed with an atomic {@code remove} so
-     * a concurrent {@link #onUserOnline} or another tick can't double-resolve it, and guarded so one
-     * game's failure never aborts the rest, a move that won the race with the forfeit write throws
-     * {@link OptimisticLockingFailureException} out of {@link GameService#forfeitDisconnected} (benign:
-     * the game continues) and any other error is logged and skipped.
+     * Claim each expired deadline with an atomic remove so a reconnect or concurrent sweep cannot
+     * resolve the same deadline twice. Handle failures per game so other matches still get checked.
      */
     public void sweep() {
         sweep(Instant.now());
     }
 
-    /**
-     * The sweep against an explicit {@code now}, so tests can drive a lapse deterministically by passing
-     * a time past the armed deadline, no sleeping, mirroring how the turn-clock tests backdate {@code
-     * turnStartedAt}. Production always calls {@link #sweep()} with the real clock.
-     */
+    /** An explicit time lets tests advance past the deadline without sleeping. */
     void sweep(Instant now) {
         pending.forEach((gameId, p) -> {
             if (now.isBefore(p.deadline()) || !pending.remove(gameId, p)) {
                 return; // still within grace, or another thread already claimed this one
             }
             if (presence.isOnline(p.userId())) {
-                // The player returned in the narrow window between our claim (the remove above) and
-                // this check. onUserOnline may have found the entry already gone and pushed nothing, so
-                // clear the present player's "opponent disconnected" overlay here instead, symmetric
-                // with onUserOnline, and exactly-once (only one path wins the atomic remove).
+                // A reconnect can race with the claim above. Since we removed the entry, we also
+                // owe the opponent a reconnect notice.
                 liveState(gameId).ifPresent(state -> publisher.opponentReconnected(gameId, state));
                 return;
             }
@@ -130,7 +96,7 @@ public class DisconnectPolicyService {
                 gameService.forfeitDisconnected(gameId, p.userId())
                         .ifPresent(state -> publisher.gameOver(gameId, state));
             } catch (OptimisticLockingFailureException e) {
-                // A move committed between arming the timer and the forfeit write, no forfeit is owed.
+                // A concurrent update won the optimistic lock.
                 log.debug("disconnect forfeit for game {} lost a race with a move; skipping", gameId);
             } catch (RuntimeException e) {
                 // Never let one game's failure stop the others from being resolved this tick.

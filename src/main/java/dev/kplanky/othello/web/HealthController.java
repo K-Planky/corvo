@@ -5,11 +5,7 @@ import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Infrastructure liveness probe. Deliberately served at {@code /health} (not under {@code /api}),
- * since it is an operational check for the reverse proxy / deploy pipeline rather than a domain
- * endpoint of the §9 API contract.
- */
+/** Public liveness probe for the reverse proxy and deployment checks. */
 @RestController
 public class HealthController {
 

@@ -44,10 +44,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M9.2 acceptance (spec §8/§9/§15): a full human-vs-human move loop reuses the M4 orchestration +
- * authorization (403/409/422) and the M8 WebSocket push (the opponent's move arrives as
- * {@code MOVE_MADE}), and both Elo ratings update <em>symmetrically</em> at game end (each scored
- * against the other's pre-game rating).
+ * Plays a complete PvP game through REST and WebSocket. Checks move authorization, opponent
+ * notifications and rating changes based on both players' original ratings.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -101,9 +99,8 @@ class PvpMoveLoopTest {
         assertThat(blackResp.get("moveCount").asInt()).isEqualTo(1);
         assertThat(blackResp.get("currentTurn").asText()).isEqualTo("WHITE");
 
-        // Bob (the opponent, who did not POST) receives it as a MOVE_MADE, oriented to him, it is now
-        // his turn, so the pushed state carries White's legal moves. (The topic is a broadcast, so the
-        // mover receives her own move too; each side just filters to the move it cares about.)
+        // Bob receives the position with White's legal replies. Both players subscribe to the
+        // topic, so Alice receives her own move too.
         Map<String, Object> toBob = pollUntilMoveCount(bobTopic, 1);
         assertThat(toBob.get("type")).isEqualTo("MOVE_MADE");
         Map<String, Object> bobState = state(toBob);
@@ -140,9 +137,8 @@ class PvpMoveLoopTest {
         Account alice = register("alice"); // Black
         Account bob = register("bob"); // White
 
-        // A crafted position where neither side has a legal placement: Black owns a1/a2/a3, White owns
-        // h8, and White has already passed (consecutivePasses = 1). Black's forced pass is the second
-        // consecutive pass ⇒ terminal, and Black (3 discs) beats White (1), a decisive result.
+        // With no placements available and White's pass already recorded, Black's pass ends the
+        // game. Black wins by three discs to one.
         long black = OthelloState.bit(0) | OthelloState.bit(8) | OthelloState.bit(16);
         long white = OthelloState.bit(63);
         OthelloState nearTerminal = new OthelloState(black, white, Player.BLACK, 1);
@@ -176,8 +172,6 @@ class PvpMoveLoopTest {
         Map<String, Object> over = pollUntilType(bobTopic, "GAME_OVER");
         assertThat(state(over).get("status")).isEqualTo("BLACK_WON");
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Account(UUID id, String token) {}
 

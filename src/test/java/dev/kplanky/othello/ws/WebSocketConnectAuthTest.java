@@ -28,10 +28,6 @@ import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
-/**
- * M8.1 acceptance (spec §9/§10): a STOMP {@code CONNECT} succeeds only with a valid JWT; a missing or
- * invalid token is rejected so no session opens.
- */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
 class WebSocketConnectAuthTest {

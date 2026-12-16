@@ -1,11 +1,8 @@
 package dev.kplanky.othello.engine.othello;
 
 /**
- * An Othello move: either placing a disc on a square (0..63, indexed {@code row*8+col}) or a pass.
- *
- * <p>A pass is represented by {@link #PASS_SQUARE} rather than a separate type so the move stays a
- * cheap value. Pass semantics (a player may pass only with zero legal moves) are enforced by the
- * rules engine, not by this type, see spec §6/§14.
+ * A placement on square 0 through 63, indexed by {@code row * 8 + col}, or a pass marked by
+ * {@link #PASS_SQUARE}. {@link OthelloRules} checks whether a pass is legal.
  */
 public record OthelloMove(int square) {
 

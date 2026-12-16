@@ -37,9 +37,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M9.1 acceptance (spec §9/§15): two queued players are paired into a {@code HUMAN_VS_HUMAN} game and
- * both receive {@code MATCH_FOUND} (with the new {@code gameId}) on their personal queue. Also covers
- * the queue mechanics, leaving dequeues, and a double-join is idempotent (no self-pairing).
+ * Matched players receive the same game ID on their personal queues. Leaving prevents pairing, and
+ * joining twice cannot create a match with oneself.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -74,8 +73,7 @@ class MatchmakingTest {
         ratings.deleteAll();
         games.deleteAll();
         users.deleteAll();
-        // The queue is a process-lifetime singleton, reset it too, or a leftover (now-stale) user id
-        // would pair with the next test's player and hit the games→users FK.
+        // The singleton queue can retain a previous test's user IDs.
         matchmaking.clear();
 
         stompClient = new WebSocketStompClient(new StandardWebSocketClient());
@@ -136,8 +134,6 @@ class MatchmakingTest {
         assertThat(joinQueue(alice.token()).status()).isEqualTo("QUEUED");
         assertThat(games.count()).isZero();
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Player(UUID id, String token) {}
 

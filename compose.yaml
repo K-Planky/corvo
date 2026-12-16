@@ -1,5 +1,5 @@
-# Local development database. Integration tests do NOT use this, they spin up their own
-# Postgres via Testcontainers. Bring it up with `docker compose up -d` before `./mvnw spring-boot:run`.
+# Local development database. Integration tests start their own PostgreSQL instance with
+# Testcontainers.
 services:
   postgres:
     image: postgres:16-alpine

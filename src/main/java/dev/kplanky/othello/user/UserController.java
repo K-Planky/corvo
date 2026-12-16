@@ -7,10 +7,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Public user endpoints (spec §9). {@code GET /api/users/{id}/stats} is a public read (auth
- * optional), so this route is permitted unauthenticated in {@code SecurityConfig}.
- */
 @RestController
 @RequestMapping("/api/users")
 public class UserController {

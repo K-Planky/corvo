@@ -1,14 +1,5 @@
-# CI, build + tests + SAST on every PR and push (spec §12).
-# Jobs run in parallel:
-#   build  , ./mvnw verify (Testcontainers Postgres; ubuntu-latest provides Docker).
-#             No CI secrets: surefire injects a fake test-only JWT_SECRET (see pom.xml).
-#   semgrep, SAST gate (p/java, p/secrets, p/owasp-top-ten). Fails on ERROR-severity
-#             ("Blocking") findings. Findings are surfaced as a downloadable SARIF
-#             artifact; the GitHub Security-tab (code scanning) upload is wired but
-#             gated off by default, see the note on that step.
-#   trivy  , CVE gate. Scans (a) the filesystem (dependency vulns) and (b) the Docker
-#             image built here. Fails on fixable CRITICAL/HIGH (--ignore-unfixed).
-#             Same SARIF-artifact + gated-Security-tab surfacing as semgrep.
+# Maven tests use Testcontainers and a test-only JWT key supplied by Surefire.
+# Both scanners publish SARIF artifacts even when findings fail the build.
 name: CI
 
 on:
@@ -55,11 +46,7 @@ jobs:
       - name: Install Semgrep
         run: pipx install semgrep
 
-      # The gate. We scan with the three rulesets and gate on ERROR severity
-      # (Semgrep's "Blocking" tier), high-confidence findings fail the build;
-      # lower-severity advisories don't. --error makes this step exit non-zero on
-      # any finding; the SARIF is still written, so the upload steps (if: always())
-      # surface it. This step alone is the build-gating security control.
+      # Fail on ERROR findings and keep the report available to the upload steps.
       - name: Semgrep scan (gate on ERROR)
         run: |
           semgrep scan \
@@ -68,8 +55,6 @@ jobs:
             --sarif --output semgrep.sarif \
             --error --metrics off
 
-      # Always-available surfacing: download the SARIF from the run's artifacts.
-      # This works on a private repo without GitHub Advanced Security.
       - name: Upload SARIF as a build artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -78,11 +63,7 @@ jobs:
           path: semgrep.sarif
           if-no-files-found: warn
 
-      # GitHub Security-tab (code scanning) integration. Requires GitHub Advanced
-      # Security, which is NOT enabled on this private repo (the code-scanning API
-      # 403s), so this step is gated off by default to avoid a guaranteed failure.
-      # To enable: turn on Advanced Security for the repo, then set repository
-      # variable ENABLE_GHAS_UPLOAD=true, findings then appear in the Security tab.
+      # Enable code scanning on the repository before setting ENABLE_GHAS_UPLOAD=true.
       - name: Upload SARIF to the Security tab (requires GitHub Advanced Security)
         if: ${{ always() && vars.ENABLE_GHAS_UPLOAD == 'true' }}
         uses: github/codeql-action/upload-sarif@v3
@@ -101,24 +82,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # Pin the scanner binary for reproducible CLI behaviour; the vuln DB is fetched
-      # fresh at scan time regardless. Download the install script (tag-pinned to the
-      # same trivy release) then run it as a separate step, don't pipe curl straight
-      # into a shell (semgrep gha-curl-pipe-shell; a hijacked URL would run arbitrary
-      # code on the runner).
+      # Pin the scanner version and run the downloaded installer separately.
+      # Trivy still fetches current vulnerability data at scan time.
       - name: Install Trivy
         run: |
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/v0.71.2/contrib/install.sh -o install-trivy.sh
           sh install-trivy.sh -b /usr/local/bin v0.71.2
 
-      # (a) Filesystem scan, dependency CVEs from pom.xml + npm lockfiles. exit-code 1
-      # so a finding fails the step; continue-on-error lets the image scan + uploads
-      # still run, and the final gate step re-derives the red from the step outcome.
-      # --offline-scan: do NOT resolve transitive POMs from Maven Central (shared CI
-      # runner IPs get 429-rate-limited there, which trivy treats as FATAL). The image
-      # scan below is the authoritative Java dependency scan, it reads concrete library
-      # versions from the built fat jar, so this fs pass covers the npm lockfile and
-      # any explicitly-versioned pom deps without needing the network.
+      # Offline mode avoids Maven Central rate limits on shared runners. The image scan
+      # checks transitive Java dependencies in the packaged jar. Defer failure until both
+      # scans have run and the reports have been uploaded.
       - name: Trivy filesystem scan (deps)
         id: fs
         continue-on-error: true
@@ -129,7 +102,6 @@ jobs:
       - name: Build image
         run: docker build -t othello:ci .
 
-      # (b) Image scan, OS (Alpine) + bundled-library CVEs in the runtime image.
       - name: Trivy image scan
         id: image
         continue-on-error: true
@@ -137,7 +109,6 @@ jobs:
           trivy image --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --exit-code 1 --format sarif --output trivy-image.sarif othello:ci
 
-      # Always-available surfacing (works on a private repo without Advanced Security).
       - name: Upload Trivy SARIF as build artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -148,7 +119,6 @@ jobs:
             trivy-image.sarif
           if-no-files-found: warn
 
-      # Security-tab uploads, gated off by default (see the semgrep job note).
       - name: Upload fs SARIF to the Security tab (requires GitHub Advanced Security)
         if: ${{ always() && vars.ENABLE_GHAS_UPLOAD == 'true' }}
         uses: github/codeql-action/upload-sarif@v3
@@ -162,9 +132,7 @@ jobs:
           sarif_file: trivy-image.sarif
           category: trivy-image
 
-      # The gate: fail the job if either scan found a fixable CRITICAL/HIGH CVE.
-      # Policy: --ignore-unfixed (we gate on vulns with an upstream fix available;
-      # un-fixable ones can't be actioned and are tracked, not blocked).
+      # Fail if either scan failed. Both scans ignore vulnerabilities without a fix.
       - name: Gate on CRITICAL/HIGH
         if: always()
         run: |

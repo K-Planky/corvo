@@ -5,30 +5,16 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /**
- * Iterative-deepening, time-budgeted search (spec §7, M6 rung 5, the top of the AI ladder). It runs
- * full-width {@link AlphaBetaSearch} to depth 1, then 2, then 3… reusing the previous iteration's
- * best move as the first move to try one ply deeper (the principal variation, see
- * {@link MoveOrdering#hintFirst}), until the time budget runs out. The move returned is always the
- * one from the <b>last fully completed depth</b>: a depth interrupted mid-search by the budget is
- * discarded, never returned half-finished.
- *
- * <p>Why deepen instead of searching one fixed depth: difficulty becomes a <b>time budget</b> rather
- * than a hardcoded depth, the search adapts to how busy the position is, and each completed shallow
- * pass produces the move-ordering hint that makes the next, deeper pass prune hard.
- *
- * <p><b>Always returns a legal move.</b> Depth 1 is run uninterruptibly, so however small the budget,
- * there is always a completed iteration to answer with, and it is a real legal move ({@code AlphaBetaSearch}
- * only ever returns a move from {@link GameRules#getLegalMoves}). Deeper iterations are abortable: the
- * budget is polled at every node and a deadline-exceeded pass throws {@link AlphaBetaSearch.SearchAborted},
- * which is caught here so the previous depth's move stands. A {@code maxDepth} cap bounds the search on
- * a near-empty board where even a generous budget could otherwise keep deepening past the game's end.
+ * Runs {@link AlphaBetaSearch} at increasing depths and tries the previous best move first to
+ * encourage early cutoffs. Depth one always completes, even if it exceeds the budget. A timeout at
+ * a deeper level discards that iteration and returns the last completed result.
  *
  * @param <S> the game state type
  * @param <M> the move type
  */
 public final class IterativeDeepeningSearch<S, M> implements Search<S, M> {
 
-    /** Comfortably above Othello's ~60-ply maximum, so the budget, not this, is the real limit. */
+    /** Bounds repeated searches when the entire remaining game fits within the budget. */
     private static final int DEFAULT_MAX_DEPTH = 64;
 
     private final GameRules<S, M> rules;
@@ -52,13 +38,10 @@ public final class IterativeDeepeningSearch<S, M> implements Search<S, M> {
     }
 
     /**
-     * As {@link #IterativeDeepeningSearch(GameRules, Evaluator, MoveOrdering, Duration)} but with an
-     * explicit depth cap. A cap well below the game's ply count turns the search into a strength
-     * ceiling rather than a mere endgame guard: the Hard difficulty (spec §7) caps depth so the bot
-     * stays beatable by a human who plans a few moves ahead, instead of out-calculating everyone as
-     * its budget allows, the budget then only bounds how long the capped search may take.
+     * Limits search depth even when there is time left. Hard uses this cap to bound its playing
+     * strength on fast machines.
      *
-     * @param maxDepth deepest iteration to run; must be {@code >= 1}.
+     * @param maxDepth deepest iteration to run, at least one
      */
     public IterativeDeepeningSearch(GameRules<S, M> rules, Evaluator<S> evaluator,
                                     MoveOrdering<S, M> ordering, Duration budget, int maxDepth) {
@@ -66,10 +49,7 @@ public final class IterativeDeepeningSearch<S, M> implements Search<S, M> {
     }
 
     /**
-     * Test seam: drives deepening off an explicit {@code outOfTime} predicate (and an explicit
-     * {@code maxDepth}) instead of the wall clock, so iteration count is deterministic. With
-     * {@code outOfTime} that never fires, this is a plain fixed-depth iterative search to
-     * {@code maxDepth}.
+     * An explicit timeout predicate lets tests interrupt a specific iteration deterministically.
      */
     IterativeDeepeningSearch(GameRules<S, M> rules, Evaluator<S> evaluator, MoveOrdering<S, M> ordering,
                              BooleanSupplier outOfTime, int maxDepth) {
@@ -105,10 +85,8 @@ public final class IterativeDeepeningSearch<S, M> implements Search<S, M> {
     }
 
     /**
-     * Deepens from {@code state} within the budget and reports both the chosen move and how deep the
-     * last completed iteration reached. Holds no mutable search state across the call, so it is safe
-     * to share one instance across concurrent games (each {@link AlphaBetaSearch} it spawns owns its
-     * own transient counters).
+     * Returns the move and its deepest completed iteration. Each call creates its own alpha-beta
+     * searches so concurrent games have independent counters.
      */
     public Progress<M> deepen(S state) {
         BooleanSupplier outOfTime = injectedAbort != null ? injectedAbort : deadlineFromNow();

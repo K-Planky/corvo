@@ -5,9 +5,8 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-/** Spring Data repository for {@link RatingHistory} (spec §5). */
 public interface RatingHistoryRepository extends JpaRepository<RatingHistory, UUID> {
 
-    /** A user's rating changes oldest-first, the chronological series for the stats/graph endpoint (§9). */
+    /** Returns the user's rating history in chronological order. */
     List<RatingHistory> findByUserIdOrderByCreatedAtAsc(UUID userId);
 }

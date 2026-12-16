@@ -12,10 +12,7 @@ import java.util.UUID;
 import javax.crypto.SecretKey;
 import org.springframework.stereotype.Service;
 
-/**
- * Issues and verifies signed HS256 access tokens (spec §10). The token's subject is the user id; the
- * username rides as a claim for convenience.
- */
+/** Signs and verifies HS256 tokens with the user ID as the subject and the username as a claim. */
 @Service
 public class JwtService {
 

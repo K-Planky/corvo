@@ -14,14 +14,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 
 /**
- * Regression guard for the move anti-cheat status codes over a <em>real</em> HTTP server (JDK
- * {@link HttpClient} against the live port), not MockMvc. The {@link GameMoveAuthorizationTest}
- * MockMvc suite asserts the same 403/409/422 verdicts, but MockMvc does not perform the servlet
- * container's internal ERROR dispatch, so it cannot catch the failure this test exists for: a
- * {@code @ResponseStatus} exception forwards to {@code /error}, and under {@code STATELESS} sessions
- * + a once-per-request JWT filter (which skips error dispatches) that re-dispatch was unauthenticated
- * and got overwritten with 401, masking the real status. The fix permits the ERROR dispatch in the
- * security chain; without it this test sees 401 where it expects 403/422.
+ * A live servlet container dispatches errors through the security chain again. Verify that this
+ * preserves the original move error status instead of replacing it with HTTP 401.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)

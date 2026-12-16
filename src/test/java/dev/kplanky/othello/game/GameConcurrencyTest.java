@@ -29,13 +29,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * M4.6 acceptance (spec §11): optimistic locking on move application. A move submission that races
- * another on the same {@link Game} loses the {@code @Version} check and is rejected, surfaced as a
- * 409 ({@link ConcurrentMoveException}) through the service, while the board is left exactly as the
- * winning move set it (the loser's transaction rolls back; no corruption).
- *
- * <p>Not {@code @Transactional}: each writer needs its own committed transaction, so the test drives
- * transactions explicitly on separate threads.
+ * Give each writer its own transaction and thread. A stale version must produce a conflict without
+ * changing the winning position or leaving a partial move in the history.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -87,9 +82,8 @@ class GameConcurrencyTest {
 
     @Test
     void staleVersionWriteIsRejectedAndBoardSurvives() throws Exception {
-        // Two transactions both read version 0, then one commits before the other writes, the late
-        // writer's UPDATE matches 0 rows (version moved on) and Hibernate raises the optimistic-lock
-        // failure. Fully deterministic via latches; no timing assumptions.
+        // Both transactions read version zero. The first commit invalidates the other writer's
+        // version.
         long winnerBoard = 0x00000000000000FFL;
         long loserBoard = 0xFF00000000000000L;
         CountDownLatch bothLoaded = new CountDownLatch(2);
@@ -163,9 +157,8 @@ class GameConcurrencyTest {
         });
         racer.start();
 
-        // Wait until the racer's flush is actually blocked on the competitor's row lock (not a fixed
-        // sleep): at that point it has provably read version 0, so releasing the competitor's commit
-        // forces the stale-version conflict deterministically.
+        // Wait for the stale writer to block at flush before allowing the competing update to
+        // commit.
         awaitRacerBlockedOnRowLock();
         holderMayCommit.countDown();
         holder.join();
@@ -178,10 +171,8 @@ class GameConcurrencyTest {
     }
 
     /**
-     * Blocks until exactly the racer is waiting on a row lock, an {@code active} backend parked on a
-     * {@code Lock} wait event (the holder sits {@code idle in transaction}, so it doesn't match). This
-     * proves the racer already read version 0 and is stalled at its flush, making the conflict
-     * deterministic without a timing guess.
+     * Only the blocked writer is active and waiting on a lock. The lock holder is idle in its
+     * transaction, so the query excludes it.
      */
     private void awaitRacerBlockedOnRowLock() {
         for (int i = 0; i < 200; i++) {

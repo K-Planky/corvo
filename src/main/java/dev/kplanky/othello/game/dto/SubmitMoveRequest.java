@@ -5,10 +5,7 @@ import dev.kplanky.othello.game.InvalidGameRequestException;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
-/**
- * Body of {@code POST /api/games/{id}/moves} (spec §9): either a placement on {@code position}
- * (0..63) or a pass ({@code pass = true}, no position). Exactly one form must be present.
- */
+/** Supply either a square from 0 to 63 or {@code pass = true} with no position. */
 public record SubmitMoveRequest(@Min(0) @Max(63) Integer position, Boolean pass) {
 
     /** Converts to an engine move, rejecting an ambiguous or empty body with 400. */

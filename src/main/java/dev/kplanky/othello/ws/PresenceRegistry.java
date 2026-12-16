@@ -6,22 +6,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
 /**
- * In-memory WebSocket presence: which users currently hold at least one live STOMP session (spec §15,
- * M11.2). A user may have several sessions (multiple tabs/devices), so each user maps to the set of
- * their session ids; a user is "online" while that set is non-empty. {@link #connect}/{@link
- * #disconnect} report the <em>transitions</em> (first session in ⇒ came online, last session out ⇒
- * went offline) so the caller fires the disconnect policy exactly once per real online/offline change,
- * not once per tab.
- *
- * <p>Single-instance only, like the matchmaking queue and the simple broker (§15 caveat): presence
- * lives in this JVM. A multi-instance deployment would need a shared/distributed presence store.
+ * Tracks each user's active STOMP session IDs in memory. Duplicate disconnect events are harmless.
+ * Presence is local to this server instance.
  */
 @Component
 public class PresenceRegistry {
 
     private final ConcurrentHashMap<UUID, Set<String>> sessionsByUser = new ConcurrentHashMap<>();
 
-    /** Records a new session for {@code userId}; returns true iff this made the user newly online. */
+    /** Returns true when the user's first session opens. */
     public boolean connect(UUID userId, String sessionId) {
         boolean[] cameOnline = {false};
         sessionsByUser.compute(userId, (id, sessions) -> {
@@ -35,7 +28,7 @@ public class PresenceRegistry {
         return cameOnline[0];
     }
 
-    /** Drops a session for {@code userId}; returns true iff this made the user newly offline. */
+    /** Returns true when the user's last session closes. */
     public boolean disconnect(UUID userId, String sessionId) {
         boolean[] wentOffline = {false};
         sessionsByUser.compute(userId, (id, sessions) -> {

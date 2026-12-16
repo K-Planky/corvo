@@ -8,12 +8,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.LongUnaryOperator;
 
-/**
- * Othello implementation of {@link GameRules} (spec §6). Built incrementally across Milestone 1:
- * the generic seam, legal-move generation, disc flipping for placements, the forced-pass rule and
- * terminal detection / winner determination are in place. The full {@link GameRules} contract is now
- * implemented; later Milestone-1 tasks add the {@code Evaluator} seam and a randomized playout test.
- */
+/** Implements {@link GameRules} using bitboards for move generation and captures. */
 public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
 
     @Override
@@ -39,11 +34,8 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     }
 
     /**
-     * Bitboard of all squares on which the side to move may legally place a disc.
-     *
-     * <p>For each of the eight directions: starting from the mover's discs, walk across a
-     * contiguous run of opponent discs; any empty square immediately past such a run is a legal
-     * move (it brackets that run). All shifts are edge-masked, so no run wraps across a board edge.
+     * Finds legal placements by extending each of the mover's discs across a continuous line of
+     * opposing discs. The first empty square beyond such a line brackets it.
      */
     static long legalMoveMask(OthelloState state) {
         long mine = state.discs(state.toMove());
@@ -52,10 +44,8 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     }
 
     /**
-     * Bitboard of legal placements for a side holding {@code mine} against {@code theirs} with
-     * {@code empty} squares vacant, the perspective-free core of {@link #legalMoveMask(OthelloState)}.
-     * Exposed so the evaluator can measure either side's mobility (spec §7) without reconstructing a
-     * state just to flip the side to move, and without duplicating the eight-direction walk.
+     * The evaluator uses this overload to measure either player's mobility without building a new
+     * {@link OthelloState} or changing the side to move.
      */
     static long legalMoveMask(long mine, long theirs, long empty) {
         long moves = 0L;
@@ -74,11 +64,7 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     @Override
     public OthelloState applyMove(OthelloState state, OthelloMove move) {
         if (move.isPass()) {
-            // A pass is legal only when the side to move has no legal placement (spec §6/§14). A
-            // player with ≥1 legal move may not pass; the engine rejects such an illegal pass (this
-            // is what the §9 "illegal pass" 422 rule presupposes). A legal pass flips nothing,
-            // advances the turn, and increments the consecutive-pass counter that drives double-pass
-            // termination (M1.5).
+            // Passing is mandatory exactly when no placement is available.
             if (legalMoveMask(state) != 0L) {
                 throw new IllegalArgumentException("illegal pass: the side to move has a legal move");
             }
@@ -100,15 +86,12 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
         long theirs = state.discs(mover.opponent()) & ~flipped;
         long black = mover == Player.BLACK ? mine : theirs;
         long white = mover == Player.BLACK ? theirs : mine;
-        // A real placement always resets the consecutive-pass counter (only a pass increments it);
-        // turn passes to the opponent.
+        // A placement breaks any sequence of passes.
         return new OthelloState(black, white, mover.opponent(), 0);
     }
 
     /**
-     * Advances a forced pass for the side to move (spec §6). Delegates to {@link #applyMove} with a
-     * pass move so the "a pass is legal only with zero legal placements" invariant lives in exactly
-     * one place: a pass from a position that <em>has</em> a legal move is rejected there.
+     * Route forced passes through {@link #applyMove} so all callers use the same legality check.
      */
     @Override
     public OthelloState pass(OthelloState state) {
@@ -116,12 +99,8 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     }
 
     /**
-     * Bitboard of opponent discs flipped by placing a disc on {@code square} (0..63) for the side to
-     * move. Empty (0) means the placement brackets nothing, i.e. it is not a legal move.
-     *
-     * <p>For each of the eight directions, walk the contiguous run of opponent discs starting just
-     * past {@code square}; if that run is terminated by one of the mover's own discs, the whole run
-     * is captured. All shifts are edge-masked, so a run never wraps across a board edge.
+     * Returns the opponent discs captured by playing on {@code square}. In each direction, a line
+     * of adjacent opposing discs flips only if it ends at a friendly disc. Zero means no captures.
      */
     static long flips(OthelloState state, int square) {
         long mine = state.discs(state.toMove());
@@ -146,17 +125,8 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     private static final long FULL_BOARD = -1L;
 
     /**
-     * Whether the game has ended (spec §6/§14). Exactly two terminal conditions:
-     *
-     * <ul>
-     *   <li><b>Double pass</b>, both players passed in succession ({@code consecutivePasses == 2}).
-     *       A <em>single</em> pass does not end the game.</li>
-     *   <li><b>Board full</b>, every square is occupied.</li>
-     * </ul>
-     *
-     * <p>A wipeout (one side reduced to zero discs) is <em>not</em> a special terminal rule: the
-     * wiped side has no legal move, so it passes, and the game still resolves through the double-pass
-     * or board-full path above (the spec pins this explicitly).
+     * A full board or two consecutive passes end the game. A player with no discs still follows the
+     * normal pass rule on a partially filled board.
      */
     @Override
     public boolean isTerminal(OthelloState state) {
@@ -164,9 +134,8 @@ public class OthelloRules implements GameRules<OthelloState, OthelloMove> {
     }
 
     /**
-     * The winner of a terminal game, or empty for a draw <em>or</em> a non-terminal state (spec
-     * §6/§14). The winner is simply whoever holds more discs; an equal count is a draw. This also
-     * resolves a wipeout correctly, the surviving side has strictly more discs.
+     * Returns the side with more discs at game end. An empty result means a draw or a game still in
+     * progress.
      */
     @Override
     public Optional<Player> winner(OthelloState state) {

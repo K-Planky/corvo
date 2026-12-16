@@ -22,9 +22,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Game REST endpoints (spec §9). All require a valid JWT; the participant/turn anti-cheat is enforced
- * on move submission (M4.5). {@code POST .../moves} returns the state after the human's move only and
- * returns immediately, the bot's reply is computed off-thread and pushed over WebSocket (M8).
+ * Authenticated game endpoints. By default a move request returns the player's new position and the
+ * opponent's reply arrives separately over WebSocket.
  */
 @RestController
 @RequestMapping("/api/games")
@@ -71,8 +70,8 @@ public class GameController {
     }
 
     /**
-     * Discards one of the caller's own in-progress single-player games (Resume list, M12.x). Rejects a
-     * game the caller isn't in (403), a multiplayer or finished game (409), or an unknown id (404).
+     * Discards an unfinished practice game. Unknown games return 404, nonparticipants get 403, and
+     * multiplayer or finished games return 409.
      */
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

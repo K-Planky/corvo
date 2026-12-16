@@ -4,17 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Game-agnostic move-ordering strategy for alpha-beta search (spec §7). Alpha-beta prunes more when
- * likely-good moves are tried <em>first</em> (a cutoff found early skips the rest of a node's
- * siblings), so the search asks this seam to reorder a node's legal moves before iterating them.
- * Ordering only changes the <em>order</em> of the same legal moves, never which moves exist, so it
- * is purely a performance hint: it cannot change a position's value, only how many nodes are visited
- * to prove it.
- *
- * <p>Like {@link Evaluator}, ordering is game-specific <em>tuning</em> (Othello favours corners and
- * shuns the squares next to an empty corner), so it lives on its own strategy rather than on
- * {@link GameRules}. The {@link #none()} identity ordering preserves a search's unordered behaviour
- * exactly, the baseline the ordered search must beat on node count.
+ * Orders legal moves for alpha-beta search. Trying strong moves early can reduce the number of
+ * nodes visited without changing the position's value. Ordering can break ties between equally good
+ * moves.
  *
  * @param <S> the game state type
  * @param <M> the move type
@@ -23,9 +15,8 @@ import java.util.List;
 public interface MoveOrdering<S, M> {
 
     /**
-     * Returns {@code moves} reordered best-first for {@code state}. Must return exactly the same
-     * moves (a permutation), never adding, dropping, or altering one. Implementations must not
-     * mutate the input list; return a new list (or the same instance when ordering is a no-op).
+     * Return a permutation of the legal moves, best first. Leave the input list unchanged.
+     * Returning the original list is fine if no reordering is needed.
      */
     List<M> order(S state, List<M> moves);
 
@@ -35,14 +26,8 @@ public interface MoveOrdering<S, M> {
     }
 
     /**
-     * Wraps {@code base} so that {@code hint} is always tried first (when it is among the legal
-     * moves), with the remaining moves ordered by {@code base}. This is how iterative deepening feeds
-     * the previous iteration's best move back in as the principal variation: that move is the most
-     * likely best again one ply deeper, and trying it first makes alpha-beta find its cutoff
-     * immediately (spec §7's "reuse the previous iteration's best move").
-     *
-     * <p>At a node where {@code hint} is not legal (typically every node but the root) this is just
-     * {@code base}, the hint is simply absent from the list, so nothing is reordered.
+     * Tries {@code hint} first when legal, then orders the remaining moves with {@code base}.
+     * Iterative deepening uses the best move from the previous depth as the hint.
      */
     static <S, M> MoveOrdering<S, M> hintFirst(M hint, MoveOrdering<S, M> base) {
         return (state, moves) -> {

@@ -7,12 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Disc-flipping correctness for placements (spec §6, M1.3). Squares are {@code row*8+col}, a1=0.
- *
- * <p>Each single-direction case puts a Black disc, a contiguous run of White discs, and an empty
- * landing square in a line, then plays Black on that square and asserts the whole White run flips.
- * The eight cases between them exercise every direction; later tests cover multi-direction flips,
- * multi-disc runs, the "must be bracketed" rule, and edge no-wrap.
+ * A placement captures a continuous line of opposing discs only when a friendly disc closes the far
+ * end. The fixtures use {@code row * 8 + col} with a1 at zero.
  */
 class OthelloRulesFlipTest {
 
@@ -27,7 +23,7 @@ class OthelloRulesFlipTest {
         return new OthelloState(black, white, Player.BLACK, 0);
     }
 
-    // ----- one flip per direction -------------------------------------------------------------
+    // Single-direction captures
 
     @Test
     void flipEast() {
@@ -117,7 +113,7 @@ class OthelloRulesFlipTest {
         assertThat(OthelloRules.flips(state, land)).isEqualTo(white);
     }
 
-    // ----- multi-direction and multi-disc ------------------------------------------------------
+    // Captures across several squares and directions
 
     @Test
     void singleMoveFlipsInMultipleDirectionsAtOnce() {
@@ -168,14 +164,12 @@ class OthelloRulesFlipTest {
         assertThat(OthelloRules.flips(state, land)).isZero();
     }
 
-    // ----- edge no-wrap ------------------------------------------------------------------------
+    // Board edges
 
     @Test
     void westWalkDoesNotWrapOffTheLeftEdge() {
-        // Row 1: b1..h1 White, a1 Black. Land at a2 (square 8). A naive west shift of a2 (>>>1)
-        // lands on h1, so an unmasked west-walk would wrap into row 1 and bracket b1..h1 against
-        // the a1 Black anchor, flipping the whole row. With NOT_H_FILE masking, west(a2) = 0, so
-        // nothing flips.
+        // A westward shift from a2 must stop at the edge. Wrapping to h1 would incorrectly capture
+        // the entire White line on rank one.
         long white = 0L;
         for (int col = 1; col <= 7; col++) {
             white |= bit(col); // b1..h1
@@ -188,9 +182,8 @@ class OthelloRulesFlipTest {
 
     @Test
     void eastWalkDoesNotWrapOffTheRightEdge() {
-        // Row 2: a2..g2 White, h2 Black. Land at h1 (square 7). A naive east shift of h1 (<<1)
-        // lands on a2, so an unmasked east-walk would wrap into row 2 and bracket a2..g2 against
-        // the h2 Black anchor. With NOT_A_FILE masking, east(h1) = 0, so nothing flips.
+        // Shifting east from h1 must stop at the edge. Wrapping to a2 would falsely capture the
+        // White line on rank two.
         long white = 0L;
         for (int col = 0; col <= 6; col++) {
             white |= bit(8 + col); // a2..g2
@@ -203,10 +196,7 @@ class OthelloRulesFlipTest {
 
     @Test
     void diagonalWalkDoesNotWrapOffTheEdge() {
-        // a3 b4 White on the NE diagonal, c5 Black. Land at h1 (square 7). A naive NE shift of h1
-        // (<<9) lands on a3 (square 16), so an unmasked NE-walk would wrap off the right edge into
-        // the a3..b4 run and bracket it against c5. With NOT_A_FILE masking, northeast(h1) = 0, so
-        // nothing flips, closing the no-wrap claim on a diagonal direction too.
+        // A naive northeast shift from h1 lands on a3, creating a false diagonal through b4 to c5.
         long white = bit(2 * 8 + 0) | bit(3 * 8 + 1); // a3, b4
         long black = bit(4 * 8 + 2);                   // c5
         OthelloState state = blackToMove(black, white);
@@ -214,7 +204,7 @@ class OthelloRulesFlipTest {
         assertThat(OthelloRules.flips(state, 7)).isZero(); // h1 = 7
     }
 
-    // ----- applyMove integration ---------------------------------------------------------------
+    // Applying a placement
 
     @Test
     void applyMoveFlipsDiscsAdvancesTurnAndConserves() {

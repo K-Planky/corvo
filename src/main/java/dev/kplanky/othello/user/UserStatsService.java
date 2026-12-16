@@ -8,10 +8,7 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Assembles a user's public stats (spec §9): current rating + W/L/D counters from the {@link User}
- * row, plus the chronological {@code RatingHistory} series.
- */
+/** Combines the player's current totals with their chronological rating history. */
 @Service
 public class UserStatsService {
 

@@ -6,13 +6,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 /**
- * Rung 1 of the Milestone-6 AI ladder: a {@link Search} that plays a uniformly random legal move.
- * It is the bot used by the single-player vertical slice (Milestone 4), both for the bot's opening
- * move at game creation and (M4.3) for its synchronous reply, and the baseline the stronger
- * negamax/alpha-beta/iterative-deepening rungs are measured against later.
- *
- * <p>Stateless and thread-safe. The default constructor draws from {@link ThreadLocalRandom} at call
- * time; pass an explicit {@link RandomGenerator} to make move selection deterministic in tests.
+ * Chooses uniformly among legal moves. The default uses {@link ThreadLocalRandom} on each call.
+ * Supply a seeded {@link RandomGenerator} for reproducible choices.
  *
  * @param <S> the game state type
  * @param <M> the move type

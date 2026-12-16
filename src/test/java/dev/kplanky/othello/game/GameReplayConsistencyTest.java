@@ -26,16 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
 /**
- * M4.7 acceptance (spec §5): the intentional board + move-list redundancy. Re-applying a game's
- * persisted {@link Move} list from {@link GameRules#initialState()} must reproduce the stored
- * {@code boardBlack}/{@code boardWhite} exactly, this is what makes a game replayable/resumable from
- * its move history alone. Each move's redundant {@code flippedMask} column is checked the same way: it
- * must equal the flips recomputed during replay, so the move list is internally self-consistent and
- * not merely coincident with the snapshot.
- *
- * <p>Games are driven through the real {@link GameService#submitMove} path against the random bot, so
- * the histories carry genuine variety, placements in every direction and the occasional forced pass.
- * Several full games are replayed to exercise that variety rather than a single fixed line.
+ * Replaying the persisted moves must reproduce the stored board and turn. Each capture mask must
+ * also match the discs that changed hands.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -75,20 +67,14 @@ class GameReplayConsistencyTest {
 
     @Test
     void replayingPersistedMovesFromInitialStateReproducesStoredBoard() {
-        // Several full games against the Easy bot: its epsilon-random moves give each history a
-        // different shape (and across runs, forced passes), so replay is exercised over real variety.
+        // Easy occasionally plays a random move, giving the replay checks different histories.
         for (int g = 0; g < 8; g++) {
             UUID gameId = playFullGame();
             assertReplayReproducesStoredBoard(gameId);
         }
     }
 
-    /**
-     * Plays a vs-AI game (human Black, Easy bot White) to a terminal state through the production
-     * submit path: each {@link GameService#submitMove} applies the human's move and the bot's reply.
-     * The human plays a deterministic move (first legal, or pass when forced) so the only source of
-     * variation is the bot.
-     */
+    /** Play a full game with synchronous replies so each submission includes the bot's turn. */
     private UUID playFullGame() {
         UUID gameId = gameService.createVsAiGame(humanId, BotDifficulty.EASY, BotSide.WHITE).id();
         Game game = games.findById(gameId).orElseThrow();
@@ -103,9 +89,7 @@ class GameReplayConsistencyTest {
     }
 
     /**
-     * Replays {@code gameId}'s ordered move list from the engine's initial position and asserts the
-     * result is bit-for-bit the stored board, that each persisted {@code flippedMask} matches the
-     * flips recomputed during replay, and that the side to move + move count agree with the snapshot.
+     * Compare the snapshot and capture masks with an independent replay from the initial position.
      */
     private void assertReplayReproducesStoredBoard(UUID gameId) {
         Game stored = games.findById(gameId).orElseThrow();
@@ -114,25 +98,20 @@ class GameReplayConsistencyTest {
 
         OthelloState replay = rules.initialState();
         for (Move recorded : history) {
-            // The move list orders moves 1..n with alternating sides; the persisted player must be the
-            // side to move at this point in the replay (catches any ordering/turn corruption).
+            // Verify that the history alternates sides in move-number order.
             assertThat(recorded.getPlayer()).isEqualTo(rules.currentPlayer(replay));
 
             OthelloMove move = recorded.isPass() ? OthelloMove.pass() : OthelloMove.at(recorded.getPosition());
             OthelloState before = replay;
             replay = rules.applyMove(replay, move);
 
-            // The redundant flippedMask column must equal the flips this move actually produced:
-            // opponent discs before the move that belong to the mover after it (the placed square was
-            // empty, so it is naturally excluded). A pass flips nothing.
+            // Only discs that belonged to the opponent can appear in the capture mask.
             long recomputedFlips = recorded.isPass()
                     ? 0L
                     : before.discs(before.toMove().opponent()) & replay.discs(before.toMove());
             assertThat(recorded.getFlippedMask()).isEqualTo(recomputedFlips);
         }
 
-        // The whole point of the board/move-list redundancy: the replayed board equals the O(1)
-        // snapshot, and the derived turn agrees too.
         assertThat(replay.black()).isEqualTo(stored.getBoardBlack());
         assertThat(replay.white()).isEqualTo(stored.getBoardWhite());
         assertThat(replay.toMove()).isEqualTo(stored.getCurrentTurn());

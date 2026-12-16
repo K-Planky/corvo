@@ -21,11 +21,7 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
-/**
- * M3.1 acceptance (spec §5/§10): {@code POST /api/auth/register} creates a user with a BCrypt hash
- * (never plaintext) and returns user + JWT; a duplicate username is rejected with 409; the
- * stored hash is asserted to differ from the raw password.
- */
+/** Verifies registration against the stored BCrypt hash and the public response. */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -51,9 +47,7 @@ class AuthRegistrationTest {
 
     @BeforeEach
     void clean() {
-        // Clear the child tables that reference users before deleting users: a prior game-creating
-        // test class can leave games/moves/ratings rows (these tests share one Testcontainers
-        // Postgres and test order isn't guaranteed), which would otherwise block users.deleteAll().
+        // Delete child rows first because other tests share this database.
         ratings.deleteAll();
         moves.deleteAll();
         games.deleteAll();
@@ -89,7 +83,6 @@ class AuthRegistrationTest {
     void duplicateUsernameIsRejectedWith409() throws Exception {
         register("bob", "password1");
 
-        // Same username.
         mockMvc.perform(post("/api/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(

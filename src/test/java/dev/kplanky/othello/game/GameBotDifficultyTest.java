@@ -18,10 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
-/**
- * M6.6 acceptance (spec §7/§8): creating a vs-AI game records the bot's fixed rating for the chosen
- * difficulty, persisted on the game so M7's Elo math reads it directly.
- */
+/** A practice game retains the fixed rating associated with its difficulty at creation. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 class GameBotDifficultyTest {
@@ -45,8 +42,7 @@ class GameBotDifficultyTest {
 
     @BeforeEach
     void setUp() {
-        // Clear the full child chain before users: a prior test class may leave moves/ratings rows
-        // that would block games.deleteAll() / users.deleteAll() (FKs), and test order isn't fixed.
+        // Delete dependent rows first because tests share a database and can run in any order.
         ratings.deleteAll();
         moves.deleteAll();
         games.deleteAll();

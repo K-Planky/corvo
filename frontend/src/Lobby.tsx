@@ -1,7 +1,3 @@
-// Lobby: start a new vs-AI game (pick difficulty + which colour the bot plays) and resume any
-// in-progress game. Creating or opening a game hands its state up to App, which switches to the
-// board view.
-
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, createGame, deleteGame, getGame, joinQueue, leaveQueue, listGames } from './api';
 import { subscribeToNotifications, type GameSubscription } from './ws';
@@ -23,12 +19,8 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
   const [matching, setMatching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Matchmaking is event-driven (a WS push can open the game), so lifecycle decisions live in refs,
-  // not state. `settledRef` opens the matched game exactly once and, once set, blocks a late open,
-  // both the joiner's MATCHED response and its MATCH_FOUND push arrive, and a join can also resolve
-  // MATCHED *after* the user cancels. `queuedRef` records that we may still be sitting in the server
-  // queue (⇒ owe a DELETE). `joinRef` is the in-flight join POST, awaited before any DELETE so the
-  // DELETE can't overtake the enqueue and strand us in the queue.
+  // The join response and MATCH_FOUND can both open the same game. Share the settled flag across
+  // callbacks so the first result or cancellation wins.
   const subRef = useRef<GameSubscription | null>(null);
   const joinRef = useRef<Promise<void> | null>(null);
   const settledRef = useRef(false);
@@ -40,11 +32,10 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
       .catch(() => setGames([]));
   }, []);
 
-  // Leaving the lobby while still queued must DELETE the queue (spec §9/§15) so we aren't paired into
-  // a game we've walked away from.
+  // Leave matchmaking on unmount to avoid pairing a player who left the lobby.
   useEffect(() => {
     return () => {
-      settledRef.current = true; // block a late open/error setState after unmount.
+      settledRef.current = true; // Ignore late callbacks after unmount.
       subRef.current?.close();
       void leaveQueueWhenSettled();
     };
@@ -55,13 +46,12 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
     subRef.current = null;
   }
 
-  // DELETE the queue once any in-flight join has completed (so the DELETE lands after the enqueue,
-  // never before it), but only if we might still be queued, a completed match already removed us.
+  // Wait for the join to finish so cancellation cannot reach the server before the enqueue.
   async function leaveQueueWhenSettled() {
     try {
       await joinRef.current;
     } catch {
-      // join failed ⇒ we were never enqueued.
+      // Still attempt cleanup if the server may have received the join.
     }
     if (queuedRef.current) {
       queuedRef.current = false;
@@ -70,9 +60,9 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
   }
 
   function openMatched(game: GameState) {
-    if (settledRef.current) return; // open once; also ignores a MATCHED that lands after a cancel.
+    if (settledRef.current) return;
     settledRef.current = true;
-    queuedRef.current = false; // pairing already removed us from the server queue.
+    queuedRef.current = false; // Matching already removed us from the queue.
     teardown();
     onOpenGame(game);
   }
@@ -83,7 +73,7 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
     setMatching(true);
     settledRef.current = false;
     queuedRef.current = true;
-    // Subscribe first, then join in onReady: a pairing pushed right after we join can't be missed.
+    // Subscribe before joining because the broker does not replay missed matches.
     subRef.current = subscribeToNotifications(
       (event) => {
         if (event.type === 'MATCH_FOUND') openMatched(event.state);
@@ -98,17 +88,14 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
     try {
       const res = await joinQueue();
       if (res.status === 'MATCHED' && res.gameId) {
-        // The game exists and its MATCH_FOUND push also carries the state, so a failed fetch isn't
-        // fatal, fall back to the push rather than aborting a match the server already made.
         try {
           openMatched(await getGame(res.gameId));
         } catch {
-          // opened by the MATCH_FOUND push instead.
+          // MATCH_FOUND also carries the new game and can still open it.
         }
       }
-      // QUEUED: stay waiting; the MATCH_FOUND push will open the game.
     } catch (e) {
-      if (settledRef.current) return; // cancelled/unmounted while joining, ignore.
+      if (settledRef.current) return;
       settledRef.current = true;
       queuedRef.current = false;
       teardown();
@@ -118,7 +105,7 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
   }
 
   function cancelMatch() {
-    settledRef.current = true; // block a late MATCHED open from the in-flight join.
+    settledRef.current = true; // Ignore a late join response.
     teardown();
     setMatching(false);
     void leaveQueueWhenSettled();
@@ -144,8 +131,6 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
     }
   }
 
-  // Discard a resumable game. Confirm first (a delete is unrecoverable), then drop it from the list
-  // locally, no re-fetch needed since we know exactly which row went.
   async function remove(id: string) {
     if (!window.confirm('Delete this match? This cannot be undone.')) return;
     try {
@@ -252,8 +237,7 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
                     {g.blackDiscs}–{g.whiteDiscs}
                   </span>
                 </button>
-                {/* Only single-player games are deletable, a multiplayer match is rated and shared
-                    with an opponent (and, being locked, never appears here anyway). */}
+                {/* A multiplayer game belongs to both players. */}
                 {g.opponentType === 'HUMAN_VS_AI' && (
                   <button
                     type="button"

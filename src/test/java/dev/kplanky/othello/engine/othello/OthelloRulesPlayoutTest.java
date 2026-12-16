@@ -10,16 +10,9 @@ import java.util.Random;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Property-style randomized self-play (spec §6/§14, M1.6). Rather than hand-checking positions,
- * this drives many full games of uniformly-random legal moves through the engine and asserts the
- * invariants that must hold across <em>every</em> reachable position: the two bitboards never
- * overlap, the disc total never exceeds 64, every game terminates, and the reported winner agrees
- * with the final disc counts.
- *
- * <p>Termination is guaranteed because each placement fills exactly one empty square (flips don't
- * change occupancy) and occupancy is capped at 64, while a position with no move passes, two
- * passes in a row end the game. The ply cap below is only a safety net so a regression that broke
- * termination fails fast instead of hanging.
+ * Random legal games exercise board invariants, termination and scoring. Each placement fills one
+ * square and two consecutive passes end the game. The ply limit catches regressions that would
+ * otherwise hang the test.
  */
 class OthelloRulesPlayoutTest {
 

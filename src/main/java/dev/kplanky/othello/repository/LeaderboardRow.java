@@ -1,10 +1,6 @@
 package dev.kplanky.othello.repository;
 
-/**
- * A single leaderboard row projected straight out of the Postgres window-function query (spec §8).
- * Spring Data maps the native query's column aliases to these getters by name, {@code rank} and
- * {@code percentile} are computed in SQL ({@code RANK()} / {@code PERCENT_RANK()}), not in app code.
- */
+/** Spring Data binds the leaderboard query's column aliases to these getters by name. */
 public interface LeaderboardRow {
 
     String getUsername();

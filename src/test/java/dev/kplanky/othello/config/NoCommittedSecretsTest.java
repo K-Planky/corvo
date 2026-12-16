@@ -9,13 +9,8 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * M3.3 acceptance (spec §10/§13): the genuine secrets, the JWT signing key and the DB password,
- * must be read from the environment with NO in-source default, so the committed build ships no
- * secret literal. (Semgrep's {@code p/secrets} ruleset enforces this more broadly in M5.)
- *
- * <p>Reads the shipped {@code application.properties} from the classpath (the same file packaged
- * into the build); {@code java.util.Properties} keeps {@code ${...}} placeholders verbatim (no
- * resolution at parse time), so an env placeholder is distinguishable from a hardcoded value.
+ * Read the packaged properties before Spring resolves placeholders so a hardcoded credential or
+ * inline fallback is visible even when tests supply environment variables.
  */
 class NoCommittedSecretsTest {
 
@@ -54,8 +49,7 @@ class NoCommittedSecretsTest {
     @Test
     void secretBearingPropertiesContainNoLiteralValue() throws IOException {
         Properties properties = loadProperties();
-        // Any property whose key hints at a credential must resolve from the environment, never hold
-        // a literal, guards against a future regression reintroducing an inline secret/default.
+        // Check new credential properties as well as the known database and JWT settings.
         for (String key : properties.stringPropertyNames()) {
             String lower = key.toLowerCase();
             if (lower.contains("password") || lower.contains("secret") || lower.endsWith(".key")) {

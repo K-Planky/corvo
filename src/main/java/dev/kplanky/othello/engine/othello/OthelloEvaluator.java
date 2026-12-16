@@ -4,46 +4,21 @@ import dev.kplanky.othello.engine.Evaluator;
 import dev.kplanky.othello.engine.Player;
 
 /**
- * Phase-aware Othello position evaluation (spec §7, M6 rung 4, "the centerpiece"). A weighted sum
- * of features scored from a {@code perspective}'s point of view, with the weights of two of them
- * <b>shifting by game phase</b> (how full the board is):
+ * Scores both sides with the same weights so switching perspective negates the result. As the board
+ * fills, mobility matters less and disc count matters more. The weights interpolate linearly
+ * between the opening and a full board.
  *
- * <ul>
- *   <li><b>Corner occupancy</b>, a large, near-constant bonus per corner held. Corners can never be
- *       flipped, so owning one is permanent territory.</li>
- *   <li><b>Corner-adjacency penalty</b>, occupying a square next to an <em>empty</em> corner is
- *       dangerous because it tends to hand the corner to the opponent. The diagonal
- *       <em>X-squares</em> are the worst; the orthogonal <em>C-squares</em> are bad but less so. The
- *       penalty applies only while the corner is still empty, once the corner is settled the
- *       adjacent squares are ordinary.</li>
- *   <li><b>Mobility</b>, how many legal moves a side has. It dominates the opening/midgame:
- *       restricting the opponent's options is how you steer the game. Its weight <em>fades</em> as
- *       the board fills.</li>
- *   <li><b>Disc parity</b>, the raw disc-count difference. Early leads routinely flip, so it barely
- *       matters in the opening; in the endgame it is what actually decides the result, so its weight
- *       <em>grows</em> toward the full board.</li>
- * </ul>
- *
- * <p>The interview point is exactly this trade: <em>mobility dominates the opening, disc count
- * dominates the endgame</em>, and the weights interpolate linearly between the two by disc count.
- *
- * <p>The score is built entirely from integer features and phase weights that depend only on the
- * board's fill (not on {@code perspective}), so it is exactly antisymmetric,
- * {@code evaluate(s, BLACK) == -evaluate(s, WHITE)}, the zero-sum convention the negamax/alpha-beta
- * search relies on. There is no special terminal branch: a finished board is simply the extreme of
- * the endgame phase, where the dominant parity weight already scores a win high and a loss low.
+ * <p>Corner discs can never flip. Adjacent squares risk giving a corner away, so their penalty
+ * applies only until the corner is occupied. Diagonal neighbours (X-squares) carry a larger penalty
+ * than orthogonal neighbours (C-squares).
  */
 public final class OthelloEvaluator implements Evaluator<OthelloState> {
 
-    /** Per-corner bonus (also counted in parity, so a corner is worth corner + parity weight). */
+    /** Corner discs also contribute to the disc count. */
     private static final int CORNER_WEIGHT = 80;
-    /** Penalty for sitting on an X-square (diagonal to an empty corner), the most dangerous. */
     private static final int X_SQUARE_PENALTY = 24;
-    /** Penalty for sitting on a C-square (orthogonal to an empty corner), bad, but less so. */
     private static final int C_SQUARE_PENALTY = 8;
 
-    // Phase-shifting weights, linearly interpolated by disc count from opening (4 discs) to a full
-    // board (64). Mobility starts high and fades; parity starts negligible and grows to dominate.
     private static final int MOBILITY_WEIGHT_OPENING = 15;
     private static final int MOBILITY_WEIGHT_ENDGAME = 1;
     private static final int PARITY_WEIGHT_OPENING = 1;
@@ -119,10 +94,8 @@ public final class OthelloEvaluator implements Evaluator<OthelloState> {
     }
 
     /**
-     * Linear interpolation from {@code opening} (at {@value #OPENING_DISCS} discs) to {@code endgame}
-     * (at {@value #FULL_BOARD_DISCS} discs), clamped outside that range. Integer arithmetic only, so
-     * the result depends solely on {@code filled}, never on which side is the perspective, which is
-     * what keeps {@link #evaluate} exactly antisymmetric.
+     * Interpolate by disc count, clamping positions outside the range from {@value #OPENING_DISCS}
+     * to {@value #FULL_BOARD_DISCS} occupied squares.
      */
     private static int lerpByPhase(int opening, int endgame, int filled) {
         int progress = Math.max(0, Math.min(PHASE_SPAN, filled - OPENING_DISCS));

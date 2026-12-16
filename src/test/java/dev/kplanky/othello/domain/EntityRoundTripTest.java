@@ -12,15 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * M2.1 acceptance (spec §5): each JPA entity persists and reloads with all fields intact against a
- * real Postgres (Testcontainers) on the Flyway-managed V2 schema. Because {@code ddl-auto=validate},
- * the app context only starts if every entity mapping matches {@code V2__core_schema.sql}.
- *
- * <p>Each test persists, then {@code flush()} + {@code clear()} to evict the persistence context, so
- * the subsequent {@code find()} is a genuine reload from the database, not a first-level-cache hit.
- * The method-level {@code @Transactional} rolls everything back afterwards.
- */
+/** Reloads each entity from PostgreSQL to check its mapping against the migrated schema. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 @Transactional

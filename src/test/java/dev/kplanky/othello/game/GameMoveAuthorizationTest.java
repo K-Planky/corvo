@@ -27,11 +27,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
-/**
- * M4.5 acceptance (spec §9/§10): the per-game/per-turn anti-cheat on {@code POST
- * /api/games/{id}/moves}, checked in order, participant (403) → turn / game live (409) → legality
- * (422). The server, never the client, decides each verdict.
- */
+/** Move requests check participation (403), game status and turn (409), then legality (422). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
@@ -106,7 +102,6 @@ class GameMoveAuthorizationTest {
 
     @Test
     void moveOnFinishedGameIsConflict() throws Exception {
-        // A participant moving on a game that is no longer IN_PROGRESS also gets 409 (§9).
         Game game = new Game();
         game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
         game.setBlackPlayerId(ownerId);

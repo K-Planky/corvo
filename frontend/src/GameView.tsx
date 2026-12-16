@@ -1,25 +1,11 @@
-// One game, vs-AI or human-vs-human (M12.2). The board plus score, turn/status banner, and the Pass
-// action that appears only when the server reports the caller has no legal placement. The move POST
-// returns the state after the caller's move only; the reply (the bot's, or the PvP opponent's) is
-// pushed over WebSocket (M8/M9), so we subscribe to the game's events and replace the whole GameState
-// from each push. PvP adds live turn clocks (M10), an opponent-disconnect notice (M11.2), and a
-// timeout/forfeit result; the vs-AI path is unchanged.
-
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Board from './Board';
 import { ApiError, getGame, getUserStats, submitMove } from './api';
 import { subscribeToGame, type GameEvent } from './ws';
 import { isOver, viewerSide, type GameState, type Player, type User } from './types';
 
-// Minimum on-screen time for each board state before the next one replaces it. Post-M8 the human's
-// move and the bot's reply arrive as two separate updates (the move POST, then the WebSocket push);
-// a fast bot pushes its reply within a frame of the human move, so without staging React commits the
-// reply DOM over the human-move DOM before it paints and the capture animation never plays. This gap
-// must clear the longest disc animation (`disc-flip`, 450ms in index.css) so each move's flip is
-// seen; the margin beyond that is a deliberate "bot is thinking" beat so a fast bot doesn't snap back
-// the instant the human's flip finishes (~300ms here). States are shown in `moveCount` order, and
-// successive states for the *same* board (the bot's MOVE_MADE then its identical YOUR_TURN/GAME_OVER)
-// collapse harmlessly, see showState.
+// A fast reply can arrive before React paints our move. Leave time for the 450 ms disc flip and a
+// brief pause before showing the next position.
 export const STAGE_MS = 750;
 
 interface GameViewProps {
@@ -33,49 +19,32 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pvp = game.opponentType === 'HUMAN_VS_HUMAN';
-  // PvP-only UI state: the opponent's display name (label falls back to "Opponent"), whether their
-  // socket is currently down (grace-window notice, M11.2), and whether the game ended without a move
-  //, a timeout/disconnect forfeit rather than a played-out finish (see showState).
   const [opponentName, setOpponentName] = useState<string | null>(null);
   const [oppOffline, setOppOffline] = useState(false);
   const [forfeit, setForfeit] = useState(false);
-  // True while a board update is staged but not yet shown: the on-screen `game` is intentionally
-  // lagging the true state, so the board must not be treated as live (it'd flash the now-stale
-  // legal-move hints / Pass button until the staged state lands). See showState.
+  // Hide stale move hints and the Pass button while a newer board waits to animate.
   const [staging, setStaging] = useState(false);
 
-  // Stage board updates so each state shows for >= STAGE_MS and its capture animation can play.
-  // `lastShownAt` seeds to -Infinity so the first update shows immediately regardless of clock origin;
-  // `shownMoveCount` tracks the displayed state so out-of-order/duplicate pushes can't rewind it.
+  // Start at negative infinity so the first update can appear immediately.
   const lastShownAt = useRef(Number.NEGATIVE_INFINITY);
   const shownMoveCount = useRef(initial.moveCount);
   const queue = useRef<GameState[]>([]);
   const stageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // The moveCount of the last *in-progress* position we displayed. A normal finish advances moveCount
-  // past this (the final move); a timeout/disconnect forfeit does not (no move), so a terminal state
-  // whose moveCount equals this is a forfeit. Only in-progress states update it, so it's stable across
-  // the redundant MOVE_MADE(N)+GAME_OVER(N) pair a normal PvP finish sends (see showState).
+  // A forfeit ends the game without advancing the move count. Remember the last live position so a
+  // final MOVE_MADE and GAME_OVER for the same move cannot be mistaken for a forfeit.
   const lastLiveMoveCount = useRef(initial.moveCount);
 
-  // Turn-clock display (PvP-only, M10). `clockAnchor` marks when the current `game` state (and thus its
-  // authoritative remaining-time values) was received; between server pushes we tick the side-to-move
-  // down from it for smoothness. `clockTick` just forces a re-render on an interval, the real values
-  // are recomputed from the authoritative bank minus the elapsed wall time (see remainingMs).
+  // Count down from the server's clock values when each position appears.
   const clockAnchor = useRef(performance.now());
   const [, setClockTick] = useState(0);
 
-  // A human move is mid-flight (its POST is in progress). Near the end of a game the bot's search is
-  // near-instant, so its reply (a MOVE_MADE push carrying the board after *both* moves) can reach us
-  // over the socket before that POST resolves. Processed as-is it would show the post-bot board in one
-  // step, the human's own move never animating, sometimes rewinding when the late POST lands. So
-  // while a move is in flight we hold the latest incoming push and replay it only once the human-move
-  // state has been queued (see play()), which keeps them in moveCount order.
+  // A WebSocket reply can beat the move response. Hold it until our own move is queued so both
+  // positions animate in order.
   const moveInFlight = useRef(false);
   const heldPush = useRef<GameState | null>(null);
 
-  // Show the head of the queue once its STAGE_MS gap since the last shown state has elapsed, then
-  // reschedule for the next. `flushRef` lets the timer always call the latest closure.
+  // Use the latest callback when a delayed update fires.
   const flushRef = useRef<() => void>(() => {});
   const flush = useCallback(() => {
     if (stageTimer.current !== null || queue.current.length === 0) return;
@@ -103,16 +72,11 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
   }, []);
   flushRef.current = flush;
 
-  // Enqueue a server state for display, ordered by moveCount. A state older than what's already shown
-  // or queued is dropped (an out-of-order or duplicate push can never rewind the board); a state with
-  // the same moveCount is the same move's board (the bot's MOVE_MADE then its identical
-  // YOUR_TURN/GAME_OVER), collapse to the latest, updating in place if it's already on screen so a
-  // status-only change like GAME_OVER still lands.
+  // Ignore older positions. Merge events for the same move so a status change like GAME_OVER can
+  // update the board without replaying its animation.
   const showState = useCallback(
     (next: GameState) => {
-      // Track the forfeit signal off the raw state stream (before the ordering/collapse below), so it
-      // sees every arrival: remember the latest in-progress moveCount; a terminal state that didn't
-      // advance past it (no accompanying move) is a timeout/disconnect forfeit.
+      // Check for forfeits before merging events for the same move.
       if (next.status === 'IN_PROGRESS') {
         lastLiveMoveCount.current = Math.max(lastLiveMoveCount.current, next.moveCount);
       } else {
@@ -133,7 +97,6 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     [flush],
   );
 
-  // Drop any pending staged update when the game unmounts (e.g. back to lobby).
   useEffect(
     () => () => {
       if (stageTimer.current !== null) clearTimeout(stageTimer.current);
@@ -143,16 +106,12 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
 
   const you = viewerSide(game, user.id);
   const over = isOver(game);
-  // While `staging`, the on-screen `game` is a lagging state we're holding for its animation; don't
-  // let it drive interactivity or the Pass prompt, or the stale board flashes as live mid-gap.
   const yourTurn = !over && !staging && game.currentTurn === you;
   const mustPass = yourTurn && game.legalMoves.length === 0;
-  // It's the opponent's turn (bot or human) and not over ⇒ we're waiting on their reply.
   const waiting = !over && !yourTurn;
-  const clocks = game.blackTimeRemainingMs != null; // PvP games carry turn clocks; vs-AI does not.
+  const clocks = game.blackTimeRemainingMs != null;
 
-  // Remaining ms to show for a side: the authoritative bank, with the *side to move* counted down by
-  // the wall time since we received it (the idle side and a finished game stay frozen). Null ⇒ no clock.
+  // Only the active player's clock runs, and both stop at game over.
   function remainingMs(side: Player): number | null {
     const base = side === 'BLACK' ? game.blackTimeRemainingMs : game.whiteTimeRemainingMs;
     if (base == null) return null;
@@ -162,9 +121,7 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     return base;
   }
 
-  // Apply a server state (from a push or a reconnect re-fetch): while a human move is in flight, hold
-  // the latest (keeping the higher moveCount) so it can't be shown ahead of the human-move state the
-  // POST will return, see moveInFlight/play(); otherwise enqueue it for display.
+  // Keep the newest position if multiple updates arrive during a move request.
   const applyIncoming = useCallback(
     (state: GameState) => {
       if (moveInFlight.current) {
@@ -178,17 +135,12 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     [showState],
   );
 
-  // Re-render live from server pushes: the bot's reply (MOVE_MADE) and the terminal result
-  // (GAME_OVER) arrive here rather than in the move POST's response. Re-subscribe per game id. On a
-  // socket reconnect (M11), re-GET authoritative state so a move applied during the gap, whose push
-  // we missed, is caught; showState drops stale/duplicate moveCounts, so a no-op reconnect is safe.
+  // Fetch a fresh snapshot after reconnecting to recover any missed moves.
   useEffect(() => {
     const sub = subscribeToGame(
       initial.id,
       (event: GameEvent) => {
-        // Presence events (M11.2) carry the *unchanged* state, they only toggle the disconnect
-        // notice and must never reach the board-advancing path, or an informational event could
-        // collapse/rewind the board.
+        // Presence changes only affect the notice. Their snapshots can be stale.
         if (event.type === 'OPPONENT_DISCONNECTED') {
           setOppOffline(true);
           return;
@@ -197,7 +149,6 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
           setOppOffline(false);
           return;
         }
-        // MOVE_MADE / GAME_OVER / YOUR_TURN carry the advancing board.
         applyIncoming(event.state);
       },
       () => {
@@ -207,22 +158,18 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     return () => sub.close();
   }, [initial.id, applyIncoming]);
 
-  // Reset the countdown anchor whenever the displayed state changes (each push/GET carries fresh
-  // authoritative clock values) so between-push ticking starts from the moment we received it.
   useEffect(() => {
     clockAnchor.current = performance.now();
   }, [game]);
 
-  // Re-render ~4×/sec so the side-to-move clock visibly counts down between pushes, only while a
-  // live clocked (PvP) game is in progress.
+  // Refresh the display between server updates.
   useEffect(() => {
     if (!clocks || over) return;
     const t = setInterval(() => setClockTick((n) => n + 1), 250);
     return () => clearInterval(t);
   }, [clocks, over]);
 
-  // Label the PvP opponent by username (public stats read, reused from M7.3). Best-effort, the UI
-  // falls back to "Opponent" until/unless this resolves.
+  // Keep the fallback label if the public profile lookup fails.
   useEffect(() => {
     if (!pvp) return;
     const opponentId = game.blackPlayerId === user.id ? game.whitePlayerId : game.blackPlayerId;
@@ -244,15 +191,12 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     setBusy(true);
     setError(null);
     try {
-      // The response reflects only our move; the bot's reply follows over the socket.
       showState(await submitMove(game.id, move));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong.');
     } finally {
       setBusy(false);
       moveInFlight.current = false;
-      // Replay a bot reply that raced in ahead of the POST response, now that the human-move state is
-      // queued, this lands after it in moveCount order rather than overwriting/preceding it.
       if (heldPush.current) {
         const held = heldPush.current;
         heldPush.current = null;
@@ -264,8 +208,7 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
   return (
     <section className="game">
       <header className="game-bar">
-        {/* No lobby exit while a PvP match is live, you're locked in until it finishes (M12.x).
-            vs-AI keeps the button, and once a PvP game is over it returns (over) so you can leave. */}
+        {/* Players can leave a live bot game and resume it later. */}
         {!(pvp && !over) && (
           <button type="button" className="link" onClick={onExit}>
             ← Lobby
@@ -294,8 +237,7 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
         />
       </div>
 
-      {/* Grace doesn't pause the turn clock (M11 policy), so we deliberately keep the disconnected
-          side's clock ticking here, it mirrors the server, which can still forfeit them on time. */}
+      {/* The turn clock keeps running during the reconnect grace period. */}
       {oppOffline && !over && (
         <p className="banner banner-warn">Opponent disconnected, waiting for them to reconnect…</p>
       )}
@@ -305,7 +247,6 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
         you={you}
         waiting={waiting}
         waitingLabel={pvp ? 'Waiting for opponent…' : 'Bot is thinking…'}
-        // Forfeit copy is PvP-only, vs-AI has no clocks/disconnect, so it never "forfeits".
         forfeit={pvp && forfeit}
       />
 
@@ -387,9 +328,6 @@ function Banner({
       </p>
     );
   }
-  // In-progress: a slim status strip with a swatch of the side to move. When it's the opponent's turn
-  // the label reads "Bot is thinking…" (vs-AI) or "Waiting for opponent…" (PvP). The label sits in a
-  // fixed-width box so the centered strip doesn't shift as the text length changes.
   const label = waiting ? waitingLabel : 'Your move';
   return (
     <p className="banner">
@@ -399,8 +337,6 @@ function Banner({
   );
 }
 
-// A forfeit (PvP timeout or disconnect lapse) ends the game with no move played; the non-winner is the
-// one who forfeited, so the message names them rather than a played-out win/loss.
 function resultText(game: GameState, you: Player, forfeit: boolean): string {
   if (game.status === 'DRAW') return "It's a draw.";
   const winner: Player = game.status === 'BLACK_WON' ? 'BLACK' : 'WHITE';

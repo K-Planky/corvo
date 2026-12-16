@@ -14,13 +14,8 @@ import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 
 /**
- * One move in a game's ordered history (spec §5). A move is either a disc placement on
- * {@code position} (0..63, indexed {@code row*8+col}) or a pass ({@code isPass = true}, with
- * {@code position} null). {@code flippedMask} records the discs this move flipped, enabling replay
- * and undo.
- *
- * <p>{@code moveNumber} orders moves within a game and is unique per game (enforced by a DB unique
- * constraint on {@code (game_id, move_number)}, see {@code V2__core_schema.sql}).
+ * A placement or pass in the replay history. The database enforces a unique move number per game.
+ * {@code flippedMask} records the captured discs.
  */
 @Entity
 @Table(name = "moves")

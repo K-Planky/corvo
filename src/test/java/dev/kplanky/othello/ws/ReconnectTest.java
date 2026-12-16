@@ -38,12 +38,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M11.1 acceptance (spec §15): a client that drops and reconnects renders correct current state purely
- * from {@code GET /api/games/{id}} plus a re-subscribe, no client resync. Because the board is
- * server-authoritative in Postgres and the STOMP layer is stateless (auth per CONNECT, subscribe authz
- * re-checked per frame), a returning client just re-fetches state and re-subscribes: moves it missed
- * while its socket was down are already reflected in the GET, and live pushes resume on the new
- * subscription.
+ * A fresh snapshot must include moves missed while offline. After resubscribing, the client should
+ * receive subsequent moves on the new connection.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -123,8 +119,6 @@ class ReconnectTest {
         assertThat(push.get("type")).isEqualTo("MOVE_MADE");
         assertThat(state(push).get("currentTurn")).isEqualTo("BLACK");
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Account(UUID id, String token) {}
 

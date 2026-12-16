@@ -4,34 +4,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Full-width <b>negamax</b> search to a fixed depth (spec §7, rung 2 of the AI ladder). Negamax is
- * the single-function form of minimax for a two-player zero-sum game: a node's value is scored from
- * the side-to-move's perspective, and each parent negates the child's value
- * ({@code value(parent) = max over moves of -value(child)}). This exploits the
- * {@link Evaluator}'s zero-sum convention ("the same position scored from the opponent's perspective
- * is the negation"), so one branch replaces the separate min and max branches of textbook minimax.
- *
- * <p>This rung does <em>no</em> pruning, it visits every node to a fixed depth. It exists as the
- * <b>correctness reference</b> for alpha-beta (rung 3): for any position and depth, alpha-beta must
- * return the same best move while visiting strictly fewer nodes. {@link #nodesEvaluated()} exposes
- * the per-search node count so that "before vs. after" pruning win can be measured.
- *
- * <p>The search stays game-agnostic, it is parameterized only by {@link GameRules} and
- * {@link Evaluator} (spec §6). A forced pass inside the tree (a non-terminal node with no legal
- * move) is advanced via {@link GameRules#pass(Object)}: the search cannot construct a pass move
- * {@code M} itself, since {@code getLegalMoves} returns an empty list for one.
+ * Full-width negamax provides a reference for {@link AlphaBetaSearch}. Each node maximizes the
+ * negated score of its children because a change of turn reverses the evaluator's perspective. A
+ * forced pass also changes turns and consumes a ply.
  *
  * @param <S> the game state type
  * @param <M> the move type
  */
 public final class NegamaxSearch<S, M> implements Search<S, M> {
 
-    /**
-     * Sentinel "negative infinity" seed for the per-node maximisation. Deliberately
-     * {@code -Integer.MAX_VALUE} rather than {@code Integer.MIN_VALUE} so that negating it (negamax
-     * negates child values) does not overflow. It is only ever a seed: every searched node has at
-     * least one continuation (a legal move or a forced pass), so a real score always replaces it.
-     */
+    /** This lower bound can be negated safely when the search switches sides. */
     private static final int NEG_INF = -Integer.MAX_VALUE;
 
     private final GameRules<S, M> rules;
@@ -41,8 +23,9 @@ public final class NegamaxSearch<S, M> implements Search<S, M> {
     private long nodes;
 
     /**
-     * @param depth plies to search from the root; must be {@code >= 1}. Evaluator scores must stay
-     *              within a range whose negation is representable (i.e. never {@code Integer.MIN_VALUE}).
+     * Evaluator scores must be safe to negate, which excludes {@code Integer.MIN_VALUE}.
+     *
+     * @param depth number of plies to search, at least one
      */
     public NegamaxSearch(GameRules<S, M> rules, Evaluator<S> evaluator, int depth) {
         this.rules = Objects.requireNonNull(rules, "rules");
@@ -53,7 +36,7 @@ public final class NegamaxSearch<S, M> implements Search<S, M> {
         this.depth = depth;
     }
 
-    /** Nodes visited by the most recent {@link #bestMove} call (the pruning baseline for §7). */
+    /** Nodes visited by the last {@link #bestMove} call, excluding the root. */
     public long nodesEvaluated() {
         return nodes;
     }

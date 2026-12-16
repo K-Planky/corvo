@@ -20,9 +20,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * M2.3 acceptance (spec §5): {@code Move} ordering integrity. The {@code UNIQUE (game_id,
- * move_number)} constraint rejects two moves sharing a move number within a game, and the ordered
- * history query returns moves in {@code moveNumber} order regardless of insertion order.
+ * Move numbers must be unique within each game. Replay order depends on the move number even when
+ * rows were inserted out of order.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)

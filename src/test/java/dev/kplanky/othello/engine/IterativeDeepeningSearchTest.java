@@ -16,12 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Iterative deepening + time budget (spec §7, M6 rung 5). The two high-risk behaviours the Done-when
- * names are pinned deterministically with an injected out-of-time predicate (no wall-clock flakiness):
- * the search <b>returns the move from the last fully completed depth</b> (partial depths discarded),
- * always answers with a legal move however small the budget, and deepens monotonically as the budget
- * grows. A single loose-tolerance wall-clock test covers the real {@link Duration} budget path, and a
- * fuzz proves the AI never returns an illegal move.
+ * Use an injected timeout to interrupt a chosen depth and verify that the search keeps the last
+ * completed result. A separate timing test exercises the real clock.
  */
 class IterativeDeepeningSearchTest {
 
@@ -34,8 +30,6 @@ class IterativeDeepeningSearchTest {
     private static long sq(int square) {
         return 1L << square;
     }
-
-    // --- Fixed-depth correctness: completes every depth and returns an optimal move -------------
 
     @Test
     void withUnlimitedTimeItCompletesToMaxDepthAndReturnsAnOptimalMove() {
@@ -51,8 +45,6 @@ class IterativeDeepeningSearchTest {
         assertThat(moveValue(initial, progress.move(), maxDepth)).isEqualTo(optimum(initial, maxDepth));
     }
 
-    // --- Always returns a legal move, even with zero budget -------------------------------------
-
     @Test
     void withNoTimeItStillReturnsTheCompletedDepthOneMove() {
         OthelloState initial = rules.initialState();
@@ -67,8 +59,6 @@ class IterativeDeepeningSearchTest {
         assertThat(rules.getLegalMoves(initial)).contains(progress.move());
         assertThat(moveValue(initial, progress.move(), 1)).isEqualTo(optimum(initial, 1));
     }
-
-    // --- Deepens monotonically with budget; every result is optimal at its completed depth ------
 
     @Test
     void biggerBudgetReachesDeeperAndNeverReturnsAPartialDepthsMove() {
@@ -102,8 +92,6 @@ class IterativeDeepeningSearchTest {
         assertThat(previousDepth).isEqualTo(maxDepth); // an unbounded budget completes the cap
     }
 
-    // --- The principal-variation hint puts the previous best move first --------------------------
-
     @Test
     void hintFirstTriesThePreviousBestBeforeEverythingElse() {
         List<OthelloMove> moves = List.of(OthelloMove.at(0), OthelloMove.at(19), OthelloMove.at(9));
@@ -118,8 +106,6 @@ class IterativeDeepeningSearchTest {
         assertThat(MoveOrdering.hintFirst(OthelloMove.at(5), ordering).order(null, moves))
                 .isEqualTo(ordering.order(null, moves));
     }
-
-    // --- Never returns an illegal move (fuzz) ---------------------------------------------------
 
     @Test
     void neverReturnsAnIllegalMoveAcrossRandomPositions() {
@@ -140,8 +126,6 @@ class IterativeDeepeningSearchTest {
         assertThat(checked).isGreaterThan(100);
     }
 
-    // --- The production depth cap is a strength ceiling, not just an endgame guard --------------
-
     @Test
     void theProductionDepthCapStopsDeepeningDespiteAGenerousBudget() {
         OthelloState initial = rules.initialState();
@@ -156,8 +140,6 @@ class IterativeDeepeningSearchTest {
         assertThat(search.maxDepth()).isEqualTo(cap);
         assertThat(search.budget()).isEqualTo(Duration.ofSeconds(30));
     }
-
-    // --- Real wall-clock budget is respected within tolerance -----------------------------------
 
     @Test
     void respectsTheWallClockBudgetWithinTolerance() {
@@ -174,8 +156,6 @@ class IterativeDeepeningSearchTest {
         assertThat(elapsedMillis).as("finished near the budget, not far past it").isLessThan(700);
     }
 
-    // --- Argument validation --------------------------------------------------------------------
-
     @Test
     void rejectsBadArguments() {
         assertThatThrownBy(() -> new IterativeDeepeningSearch<>(rules, evaluator, ordering, Duration.ZERO))
@@ -186,8 +166,6 @@ class IterativeDeepeningSearchTest {
         assertThatThrownBy(() -> new IterativeDeepeningSearch<>(rules, evaluator, ordering, NEVER, 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
-
-    // --- Helpers --------------------------------------------------------------------------------
 
     /** A predicate that returns {@code false} for the first {@code n} polls, then {@code true} forever. */
     private static BooleanSupplier afterNCalls(int n) {

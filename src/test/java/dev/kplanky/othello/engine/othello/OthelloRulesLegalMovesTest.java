@@ -17,15 +17,13 @@ class OthelloRulesLegalMovesTest {
 
     @Test
     void blackOpeningHasTheFourKnownMoves() {
-        // The classic opening: Black may play c4, d3, e6, f5.
-        // c4 = row3 col2 = 26, d3 = row2 col3 = 19, e6 = row5 col4 = 44, f5 = row4 col5 = 37.
+        // In ascending square order, Black can open on d3, c4, f5 or e6.
         assertThat(legalSquares(OthelloState.initial())).containsExactly(19, 26, 37, 44);
     }
 
     @Test
     void whiteToMoveFromStartHasTheMirroredFourMoves() {
-        // Same centre position but White to move (180°-symmetric to Black's opening):
-        // e3 = 20, f4 = 29, c5 = 34, d6 = 43.
+        // With White to move, the four legal squares are e3, f4, c5 and d6.
         long black = (1L << 28) | (1L << 35);
         long white = (1L << 27) | (1L << 36);
         OthelloState whiteToMove = new OthelloState(black, white, Player.WHITE, 0);
@@ -35,10 +33,8 @@ class OthelloRulesLegalMovesTest {
 
     @Test
     void runOffTheRightEdgeDoesNotWrapToTheNextRow() {
-        // Row 1 (rank 1): b1=White, c1=Black  → Black plays a1, capturing b1 (a real move).
-        // Also f1=Black, g1=White, h1=White, a2 empty. A naive east shift would walk the g1/h1
-        // run "off" the right edge and report a2 (square 8) as a phantom legal move. With edge
-        // masking it must not, the only legal move is a1 (square 0).
+        // Black can capture b1 by playing a1. The line through g1 and h1 must stop at the right
+        // edge, or it would make a2 appear legal.
         long black = (1L << 2) | (1L << 5);            // c1, f1
         long white = (1L << 1) | (1L << 6) | (1L << 7); // b1, g1, h1
         OthelloState state = new OthelloState(black, white, Player.BLACK, 0);
@@ -51,11 +47,7 @@ class OthelloRulesLegalMovesTest {
 
     @Test
     void captureStartingAtTheLeftEdgeWorks() {
-        // Positive sanity check that bracketing works for a disc sitting on the a-file:
-        // a1=Black, b1=White, c1=White, d1 empty → Black plays d1, capturing b1,c1.
-        // (The decisive no-wrap proof is the right-edge test above; here a1>>>1 is simply 0, so
-        // masked and naive generation agree, this only confirms an edge-anchored capture is found.)
-        // Only legal move is d1 (square 3).
+        // Black can play d1 to bracket b1 and c1 against the disc on the left edge.
         long black = 1L << 0;                          // a1
         long white = (1L << 1) | (1L << 2);            // b1, c1
         OthelloState state = new OthelloState(black, white, Player.BLACK, 0);
@@ -65,8 +57,7 @@ class OthelloRulesLegalMovesTest {
 
     @Test
     void positionWithNoBracketsHasNoLegalMoves() {
-        // Two adjacent same-colour discs and nothing to bracket → no legal moves (an empty list;
-        // the pass rule that interprets this lands in M1.4).
+        // Two adjacent discs of the same colour leave nothing to bracket.
         long black = (1L << 0) | (1L << 1); // a1, b1, both black, no opponent discs
         OthelloState state = new OthelloState(black, 0L, Player.BLACK, 0);
 
@@ -75,7 +66,6 @@ class OthelloRulesLegalMovesTest {
 
     @Test
     void legalMovesAreReturnedInAscendingSquareOrder() {
-        // getLegalMoves should be deterministic (ascending square index) for stable tests/clients.
         List<OthelloMove> moves = rules.getLegalMoves(OthelloState.initial());
         assertThat(moves).extracting(OthelloMove::square).isSorted();
     }

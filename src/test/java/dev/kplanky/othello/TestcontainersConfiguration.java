@@ -6,12 +6,8 @@ import org.springframework.context.annotation.Bean;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
- * Shared Testcontainers wiring for integration tests. The {@link ServiceConnection}-annotated
- * container supplies the DataSource connection details, overriding {@code spring.datasource.*}, so
- * every {@code @SpringBootTest} that imports this runs against a real Postgres 16 with Flyway applied.
- *
- * <p>Uses the Testcontainers 2.x {@code org.testcontainers.postgresql.PostgreSQLContainer} (the
- * {@code org.testcontainers.containers} variant is deprecated in 2.x).
+ * Integration tests use {@link ServiceConnection} to point Spring and Flyway at a PostgreSQL
+ * container, overriding the local datasource settings.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {

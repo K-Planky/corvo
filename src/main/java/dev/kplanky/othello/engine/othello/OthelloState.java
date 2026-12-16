@@ -5,20 +5,12 @@ import dev.kplanky.othello.engine.Player;
 import java.util.Optional;
 
 /**
- * Immutable Othello position (spec §5/§6).
- *
- * <p>The board is two 64-bit bitboards, one bit per square, indexed as {@code row * 8 + col} with
- * {@code a1 = 0} (file a → col 0, rank 1 → row 0). A set bit in {@code black}/{@code white} means
- * that side occupies the square. The two bitboards are always disjoint (a square holds at most one
- * disc).
- *
- * <p>{@code consecutivePasses} tracks how many turns in a row have been passed; two in a row ends
- * the game (terminal detection arrives in a later task, it is carried in the state now so the
- * state model does not have to change).
+ * Immutable position with disjoint bitboards for Black and White. Bit {@code row * 8 + col}
+ * represents one square, starting with {@code a1 = 0}. Two consecutive passes end the game even if
+ * the board has empty squares.
  */
 public record OthelloState(long black, long white, Player toMove, int consecutivePasses) {
 
-    /** Initial bit indices for the four centre discs (spec §6). */
     private static final int D4 = 3 * 8 + 3; // 27, White
     private static final int E4 = 3 * 8 + 4; // 28, Black
     private static final int D5 = 4 * 8 + 3; // 35, Black

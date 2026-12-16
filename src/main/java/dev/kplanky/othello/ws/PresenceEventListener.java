@@ -10,14 +10,8 @@ import org.springframework.web.socket.messaging.SessionConnectedEvent;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
 /**
- * Bridges Spring's STOMP session lifecycle events to the presence registry and the disconnect policy
- * (spec §15, M11.2). A {@link SessionConnectedEvent} fires after {@link StompAuthChannelInterceptor}
- * has authenticated a {@code CONNECT} and pinned a {@link StompPrincipal}; a {@link
- * SessionDisconnectEvent} fires when a session's socket closes (a clean {@code DISCONNECT} or a dropped
- * transport). We track sessions per user and only invoke the policy on a real online/offline
- * <em>transition</em>, the first session in makes a user online (cancelling any grace timer they own),
- * the last session out makes them offline (arming the grace timer). Multiple tabs therefore don't
- * spuriously trip the policy.
+ * Notify the disconnect policy only when the first session opens or the last one closes. Closing
+ * one of several tabs must leave the player online.
  */
 @Component
 public class PresenceEventListener {
@@ -48,7 +42,6 @@ public class PresenceEventListener {
         }
     }
 
-    /** The authenticated user id on the session, or {@code null} if it somehow lacks our principal. */
     private static UUID userId(Principal user) {
         return user instanceof StompPrincipal principal ? principal.userId() : null;
     }

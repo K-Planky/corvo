@@ -8,14 +8,8 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 /**
- * The PvP turn-clock sweep (spec §15, M10): the server-authoritative check that forfeits a player who
- * lets their time bank run out on their turn. Scans the in-progress clocked PvP games and, for each one
- * whose side-to-move has expired, resolves the forfeit (a rated win for the opponent) and pushes
- * {@code GAME_OVER} over WebSocket, mirroring the {@link PvpMoveNotifier} push shape.
- *
- * <p>This holds the reusable logic and is always a bean; the {@code @Scheduled} trigger lives in
- * {@link TurnClockScheduler} (conditionally enabled) so the integration tests can drive {@link #sweep()}
- * deterministically without a background timer racing them.
+ * Checks active PvP clocks on the server. Each candidate is reloaded in its own transaction so a
+ * concurrent move can invalidate a timeout without affecting other games.
  */
 @Service
 public class TurnClockService {
@@ -32,14 +26,7 @@ public class TurnClockService {
         this.publisher = publisher;
     }
 
-    /**
-     * One pass over the active clocked PvP games: forfeit any whose side-to-move is out of time and
-     * push the terminal state. Each game is resolved in its own transaction ({@link
-     * GameService#forfeitExpiredTurn}); a game a concurrent move just advanced returns empty and is
-     * skipped. Each game is guarded so one failure never aborts the rest of the tick: a move that won
-     * the race with the forfeit write throws {@link OptimisticLockingFailureException} (benign, the
-     * game simply continues), and any other error is logged and skipped so the sweep is self-healing.
-     */
+    /** Broadcast only forfeits that committed successfully. */
     public void sweep() {
         for (UUID gameId : games.findActiveClockedPvpGameIds()) {
             try {

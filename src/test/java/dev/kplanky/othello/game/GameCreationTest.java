@@ -30,9 +30,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * M4.1 acceptance (spec §4/§9): {@code POST /api/games} creates a {@code HUMAN_VS_AI} game with the
- * human on the non-bot side and the board at the engine's initial position; when the bot plays Black
- * its opening move is already applied (and recorded), leaving the human (White) to move.
+ * A new practice game starts on the human's turn. A Black bot must already have played and recorded
+ * its opening move.
  */
 @SpringBootTest
 @AutoConfigureMockMvc

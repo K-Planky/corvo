@@ -44,13 +44,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M8.3 acceptance (spec §9): the move POST returns immediately and the AI reply is computed off the
- * request thread and pushed over WebSocket as {@code MOVE_MADE}; when the human's own move is terminal
- * a {@code GAME_OVER} is pushed and no AI reply is scheduled.
- *
- * <p>Opts into the production async path ({@code bot.async-reply=true}), the rest of the suite runs
- * the reply synchronously (see the Surefire config). {@code bot.hard.budget} is shrunk so a "Hard"
- * search exercises the async path without a multi-second test.
+ * Enable asynchronous replies for this test. The HTTP response contains the human move, then
+ * WebSocket delivers the bot's move or a final result if the human ended the game.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)

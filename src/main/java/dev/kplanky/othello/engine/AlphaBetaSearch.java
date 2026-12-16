@@ -5,40 +5,22 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /**
- * <b>Alpha-beta</b> pruning on top of {@link NegamaxSearch} (spec §7, rung 3 of the AI ladder). It
- * computes the <em>same</em> value as full-width negamax but skips subtrees that provably cannot
- * affect the result: it carries a window {@code [alpha, beta]}, the best score the side to move is
- * already assured of ({@code alpha}) and the best the opponent will allow ({@code beta}), and the
- * moment a node's score reaches {@code beta} the rest of its siblings are cut, because the parent
- * would never let play reach this node anyway.
+ * Fixed-depth negamax with alpha-beta pruning. Once a move scores at least {@code beta}, the
+ * opponent can avoid this branch, so the remaining moves can be skipped. Equal scores favour the
+ * first move searched.
  *
- * <p>This rung is verified two ways against rung 2 (spec §7's AI-engine tests): for any
- * position+depth it returns the <b>same best move</b> as {@link NegamaxSearch} (correctness, same
- * earliest-on-ties tie-break), while {@link #nodesEvaluated()} reports <b>strictly fewer</b> nodes
- * whenever the branching admits any pruning (the concrete, measurable win). Node counting matches
- * negamax exactly (one count per searched child, root excluded) so the "before vs. after" comparison
- * is apples-to-apples.
- *
- * <p>Like negamax the search stays game-agnostic, parameterized only by {@link GameRules} and
- * {@link Evaluator} (spec §6), and traverses a tree-internal forced pass via
- * {@link GameRules#pass(Object)} (a non-terminal node with no legal move), flipping the window like
- * any other ply.
+ * <p>Scores and window bounds must be safe to negate. The evaluator must never return
+ * {@code Integer.MIN_VALUE}.
  *
  * @param <S> the game state type
  * @param <M> the move type
  */
 public final class AlphaBetaSearch<S, M> implements Search<S, M> {
 
-    /**
-     * Sentinel "negative infinity" window bound, mirroring {@link NegamaxSearch}. Deliberately
-     * {@code -Integer.MAX_VALUE} rather than {@code Integer.MIN_VALUE} so that negating it (negamax
-     * negates child values and swaps {@code [alpha, beta]} to {@code [-beta, -alpha]}) never
-     * overflows: {@code -POS_INF == NEG_INF} and {@code -NEG_INF == POS_INF}.
-     */
+    /** Symmetric bounds avoid overflow when negating the search window. */
     private static final int NEG_INF = -Integer.MAX_VALUE;
     private static final int POS_INF = Integer.MAX_VALUE;
 
-    /** Abort hook for a search that always runs to completion (the default for rungs 2–3). */
     private static final BooleanSupplier NEVER_ABORT = () -> false;
 
     private final GameRules<S, M> rules;
@@ -50,9 +32,8 @@ public final class AlphaBetaSearch<S, M> implements Search<S, M> {
     private long nodes;
 
     /**
-     * Thrown to unwind the recursion when {@code abort} fires mid-search (spec §7's iterative
-     * deepening aborts a depth that overruns the time budget). It carries no stack trace, it is
-     * control flow, not an error, and is caught by the caller that supplied the abort hook.
+     * Unwinds a timed-out search. Iterative deepening catches this and keeps the last completed
+     * result. Skipping the stack trace keeps this routine cancellation cheap.
      */
     public static final class SearchAborted extends RuntimeException {
         public SearchAborted() {
@@ -61,36 +42,28 @@ public final class AlphaBetaSearch<S, M> implements Search<S, M> {
     }
 
     /**
-     * Unordered alpha-beta, tries moves in {@link GameRules#getLegalMoves} order. Equivalent to
-     * passing {@link MoveOrdering#none()}; this is the node-count baseline an ordered search beats.
+     * Searches moves in the order returned by {@link GameRules#getLegalMoves}.
      *
-     * @param depth plies to search from the root; must be {@code >= 1}. Evaluator scores must stay
-     *              within a range whose negation is representable (i.e. never {@code Integer.MIN_VALUE}).
+     * @param depth number of plies to search, at least one
      */
     public AlphaBetaSearch(GameRules<S, M> rules, Evaluator<S> evaluator, int depth) {
         this(rules, evaluator, MoveOrdering.none(), NEVER_ABORT, depth);
     }
 
     /**
-     * Alpha-beta that tries moves in {@code ordering}'s preferred order at every node. A good
-     * ordering (likely-good moves first) makes cutoffs happen sooner, so the search visits strictly
-     * fewer nodes than the unordered baseline for the <em>same</em> position value (spec §7).
+     * Orders moves at each node so promising moves can trigger earlier cutoffs.
      *
-     * @param depth plies to search from the root; must be {@code >= 1}. Evaluator scores must stay
-     *              within a range whose negation is representable (i.e. never {@code Integer.MIN_VALUE}).
+     * @param depth number of plies to search, at least one
      */
     public AlphaBetaSearch(GameRules<S, M> rules, Evaluator<S> evaluator, MoveOrdering<S, M> ordering, int depth) {
         this(rules, evaluator, ordering, NEVER_ABORT, depth);
     }
 
     /**
-     * Alpha-beta whose search can be interrupted: {@code abort} is polled at every node, and when it
-     * returns {@code true} the search throws {@link SearchAborted} to unwind. Iterative deepening
-     * (spec §7) uses this to stop a depth that overruns its time budget and fall back to the last
-     * fully completed depth.
+     * Checks {@code abort} before visiting each child and throws {@link SearchAborted} when it
+     * returns true.
      *
-     * @param depth plies to search from the root; must be {@code >= 1}. Evaluator scores must stay
-     *              within a range whose negation is representable (i.e. never {@code Integer.MIN_VALUE}).
+     * @param depth number of plies to search, at least one
      */
     public AlphaBetaSearch(GameRules<S, M> rules, Evaluator<S> evaluator, MoveOrdering<S, M> ordering,
                            BooleanSupplier abort, int depth) {
@@ -104,7 +77,7 @@ public final class AlphaBetaSearch<S, M> implements Search<S, M> {
         this.depth = depth;
     }
 
-    /** Nodes visited by the most recent {@link #bestMove} call, the post-pruning count for §7. */
+    /** Nodes visited by the last {@link #bestMove} call, excluding the root. */
     public long nodesEvaluated() {
         return nodes;
     }
@@ -127,14 +100,12 @@ public final class AlphaBetaSearch<S, M> implements Search<S, M> {
         int bestScore = NEG_INF;
         int alpha = NEG_INF; // the root has no parent, so beta stays +inf (no root-level cutoff)
         for (M move : moves) {
-            // Child value is from the opponent's perspective; negate it and swap the window. The root
-            // beta is +inf, so each improving child is searched with an open upper bound and returns
-            // an exact score, which is why the best move matches full-width negamax exactly.
+            // Negate the opponent's score and reverse the bounds for their turn.
             int score = -search(rules.applyMove(state, move), depth - 1, -POS_INF, -alpha);
             if (best == null || score > bestScore) { // strict ">" keeps the earliest move on ties
                 bestScore = score;
                 best = move;
-                alpha = score; // raise the bar; weaker-or-equal later moves get pruned, not chosen
+                alpha = score;
             }
         }
         return best;
@@ -155,8 +126,7 @@ public final class AlphaBetaSearch<S, M> implements Search<S, M> {
         }
         List<M> moves = rules.getLegalMoves(state);
         if (moves.isEmpty()) {
-            // Non-terminal with no move: a forced pass. It flips perspective like any move, so the
-            // value is negated and the window swapped; it consumes a ply (a double pass terminates).
+            // A forced pass consumes a ply and reverses the search window.
             return -search(rules.pass(state), depth - 1, -beta, -alpha);
         }
         moves = ordering.order(state, moves);

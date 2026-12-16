@@ -8,11 +8,7 @@ import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * The Easy tier's beginner's-eye evaluation (spec §7): the score is the raw disc difference and
- * nothing else, corners and trap squares are worth exactly one disc, and it keeps the zero-sum
- * antisymmetry every evaluator in the engine promises.
- */
+/** The Easy evaluator counts each disc equally, including corners and squares next to them. */
 class DiscCountEvaluatorTest {
 
     private final DiscCountEvaluator evaluator = new DiscCountEvaluator();
@@ -33,8 +29,7 @@ class DiscCountEvaluatorTest {
 
     @Test
     void cornersAndTrapSquaresAreWorthExactlyOneDisc() {
-        // The whole point of the beginner heuristic: a corner (a1) and the X-square next to it (b2)
-        // score identically to a quiet square (d3), no positional judgement at all.
+        // A corner and its diagonal neighbour each count as one disc.
         OthelloState onCorner = new OthelloState(sq(0), sq(27), Player.BLACK, 0);
         OthelloState onXSquare = new OthelloState(sq(9), sq(27), Player.BLACK, 0);
         OthelloState onQuietSquare = new OthelloState(sq(19), sq(27), Player.BLACK, 0);

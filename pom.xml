@@ -15,7 +15,7 @@
     <description>Real-time multiplayer Othello/Reversi game server</description>
     <properties>
         <java.version>21</java.version>
-        <!-- jjwt is not managed by the Spring Boot BOM; pin it explicitly. -->
+        <!-- Pin jjwt explicitly because the Spring Boot BOM does not manage it. -->
         <jjwt.version>0.12.6</jjwt.version>
     </properties>
     <dependencies>
@@ -24,32 +24,28 @@
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
-        <!-- Hibernate / Spring Data JPA (M2). Brings spring-jdbc transitively, so JdbcTemplate
-             (used by the Flyway migration test) is still autoconfigured. -->
+        <!-- Spring Data JPA also provides JdbcTemplate for the migration tests. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
         </dependency>
 
-        <!-- Spring Security (M3): stateless JWT auth + BCrypt password hashing. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
-        <!-- Bean Validation (@Valid on request DTOs). -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- WebSocket/STOMP (M8): live push of AI/opponent moves. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-websocket</artifactId>
         </dependency>
 
-        <!-- jjwt: sign/verify HS256 JWTs. impl + jackson are runtime-only per jjwt's split API. -->
+        <!-- Only the jjwt API is needed at compile time. -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
@@ -68,10 +64,7 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Flyway migrations (db/migration). Spring Boot 4 extracted the Flyway autoconfiguration
-             into its own spring-boot-flyway module (it is NOT in spring-boot-autoconfigure and is
-             not pulled in transitively by flyway-core); it brings flyway-core with it.
-             flyway-database-postgresql is required for Postgres support since Flyway 10+. -->
+        <!-- Spring Boot configures Flyway. PostgreSQL support needs its own module. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-flyway</artifactId>
@@ -93,23 +86,20 @@
             <scope>test</scope>
         </dependency>
 
-        <!-- Spring Security test support (@WithMockUser, security-aware MockMvc helpers). -->
         <dependency>
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- Spring Boot 4 split the MockMvc test slice out of starter-test into its own module;
-             needed for @AutoConfigureMockMvc / MockMvc controller tests (here and in M4/M8). -->
+        <!-- Spring Boot 4 provides MockMvc test support in a separate module. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-webmvc-test</artifactId>
             <scope>test</scope>
         </dependency>
 
-        <!-- Testcontainers (2.x) for real-Postgres integration tests; @ServiceConnection wires the
-             container to the DataSource. Module artifactIds gained a testcontainers- prefix in 2.x. -->
+        <!-- Testcontainers supplies a PostgreSQL connection through @ServiceConnection. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-testcontainers</artifactId>
@@ -133,9 +123,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
-            <!-- Tests need JWT_SECRET (no in-source default since M3.3); inject an obviously-fake
-                 test-only value here as a real env var so the ${JWT_SECRET} placeholder resolves.
-                 Datasource creds are unneeded: Testcontainers @ServiceConnection overrides them. -->
+            <!-- Provide a test key so JWT_SECRET can remain mandatory. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
@@ -143,29 +131,16 @@
                     <environmentVariables>
                         <JWT_SECRET>test-only-jwt-signing-secret-not-used-in-production-0123456789</JWT_SECRET>
                     </environmentVariables>
-                    <!-- Shrink the AI think-time so integration tests that play out vs-AI games don't
-                         pay the real per-move budget. Caps every difficulty to 10 ms; depth-1 still
-                         completes (it's uninterruptible), so the bot plays a real legal move fast.
-                         Wired as a system property (not @TestPropertySource) on purpose: it leaves
-                         every @SpringBootTest sharing ONE cached Spring context, where a per-class
-                         property override would fragment the cache and slow CI. Trade-off: running
-                         these tests straight from an IDE (no Surefire) falls back to the 1 s default
-                         cap, pass -Dbot.sync-think-cap=10ms there if the vs-AI tests feel slow. -->
+                    <!-- Set the synchronous search cap once so tests can share a Spring context.
+                         Hard always completes the first depth, even with this short budget. -->
                     <systemPropertyVariables>
                         <bot.sync-think-cap>10ms</bot.sync-think-cap>
-                        <!-- Default the vs-AI reply to synchronous in-request so the deterministic
-                             service/REST tests can assert post-reply state right after submitMove
-                             without a background worker racing them. The async path (prod default) is
-                             covered by GameAsyncAiReplyTest, which opts back in via @TestPropertySource
-                             (a separate, intentional context). -->
+                        <!-- Service tests assert the reply immediately. GameAsyncAiReplyTest
+                             enables the worker separately. -->
                         <bot.async-reply>false</bot.async-reply>
-                        <!-- Disable the PvP turn-clock background sweep suite-wide (M10) so a timer
-                             never races the deterministic integration tests. TurnClockForfeitTest
-                             drives TurnClockService.sweep() explicitly instead. -->
+                        <!-- TurnClockForfeitTest runs the sweep directly. -->
                         <pvp.clock.scheduler-enabled>false</pvp.clock.scheduler-enabled>
-                        <!-- Likewise disable the opponent-disconnect grace sweep suite-wide (M11.2);
-                             OpponentDisconnectPolicyTest drives DisconnectPolicyService.sweep()
-                             explicitly so no timer races it. -->
+                        <!-- OpponentDisconnectPolicyTest runs the sweep directly. -->
                         <pvp.disconnect.scheduler-enabled>false</pvp.disconnect.scheduler-enabled>
                     </systemPropertyVariables>
                 </configuration>

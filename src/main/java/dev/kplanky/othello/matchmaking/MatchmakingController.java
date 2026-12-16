@@ -10,12 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * Matchmaking REST endpoints (spec §9/§15, M9.1). Both require a valid JWT (they fall through to
- * {@code anyRequest().authenticated()} in the security chain). Joining pairs the caller with a waiting
- * player when one is present, creating a {@code HUMAN_VS_HUMAN} game and pushing {@code MATCH_FOUND} to
- * both over WebSocket.
- */
+/** Authenticated players can join or leave the PvP queue. A match may be available immediately. */
 @RestController
 @RequestMapping("/api/matchmaking/queue")
 public class MatchmakingController {

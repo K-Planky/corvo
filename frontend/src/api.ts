@@ -1,5 +1,4 @@
-// Tiny typed wrapper over the REST API (spec §9). Holds the JWT and attaches it as a Bearer token.
-// All game logic lives on the server; this module only marshals requests and surfaces errors.
+// Attach the stored JWT to authenticated API requests.
 
 import type {
   AuthResponse,
@@ -65,7 +64,7 @@ async function request<T>(
   if (!res.ok) {
     throw new ApiError(res.status, await errorMessage(res));
   }
-  // 204-less API, but guard against empty bodies anyway.
+  // Successful DELETE responses can have an empty body.
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
@@ -119,9 +118,7 @@ export async function login(
   return auth;
 }
 
-/** The signed-in user behind the stored token. Rehydrates a session on reload (the token persists in
- *  localStorage but the User object doesn't) and re-reads the current Elo after a game. A 401 means
- *  the token is gone/expired, callers clear it and show the sign-in screen. */
+/** Restore the signed-in user after a reload or refresh their rating after a game. */
 export function me(): Promise<User> {
   return request<User>('/auth/me');
 }
@@ -145,32 +142,27 @@ export function listGames(status?: string): Promise<GameState[]> {
   return request<GameState[]>(`/games${query}`);
 }
 
-/** Discard one of the caller's own in-progress single-player games (Resume list). The server rejects a
- *  multiplayer or finished game (409) and a game the caller isn't in (403). */
+/** Only a participant can delete an unfinished single-player game. */
 export function deleteGame(id: string): Promise<void> {
   return request<void>(`/games/${id}`, { method: 'DELETE' });
 }
 
-/** Public per-user stats (spec §9): current rating + W/L/D + rating history. Used to label a PvP
- *  opponent by username and by the stats/leaderboard read UIs. Auth optional server-side. */
+/** Fetch a public profile, including the username shown during a PvP match. */
 export function getUserStats(id: string): Promise<UserStats> {
   return request<UserStats>(`/users/${id}/stats`);
 }
 
-/** Join the matchmaking queue (spec §9/§15). Pairs immediately with a waiting player when one is
- *  present (`MATCHED` + `gameId`); otherwise enqueues the caller (`QUEUED`). Either way, a paired
- *  player also gets a `MATCH_FOUND` push on their personal queue (see ws.ts). */
+/** An immediate match returns a game ID. Both players also receive `MATCH_FOUND`. */
 export function joinQueue(): Promise<MatchmakingStatus> {
   return request<MatchmakingStatus>('/matchmaking/queue', { method: 'POST' });
 }
 
-/** Leave the matchmaking queue. Idempotent server-side, safe to call even if not currently queued. */
+/** Leaving the queue is idempotent. */
 export function leaveQueue(): Promise<void> {
   return request<void>('/matchmaking/queue', { method: 'DELETE' });
 }
 
-/** Submit a placement (`position`) or a pass. Returns the state after the human's move only; the
- *  bot's reply is computed off-thread and arrives over the WebSocket as a MOVE_MADE push (see ws.ts). */
+/** Submit a placement or pass. The opponent's reply arrives separately over WebSocket. */
 export function submitMove(
   id: string,
   move: { position: number } | { pass: true },

@@ -6,16 +6,9 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 /**
- * Blunder decorator for the difficulty ladder (spec §7): with probability {@code epsilon} it plays a
- * uniformly random legal move, otherwise it delegates to the wrapped {@link Search}. The random
- * branch is what makes a beatable bot feel <em>human</em> rather than merely shallow, a fallible
- * opponent occasionally hands over an opportunity, and no two games repeat, while the delegate
- * defines the tier's baseline character (greedy for Easy, shallow alpha-beta for Medium).
- *
- * <p>Always returns a legal move: the random branch draws from {@link GameRules#getLegalMoves}, and
- * every delegate {@link Search} in the engine only ever returns a legal move. Like {@link RandomBot},
- * the default randomness source is {@link ThreadLocalRandom} at call time (stateless and
- * thread-safe); pass an explicit {@link RandomGenerator} to make selection deterministic in tests.
+ * Chooses a uniformly random legal move with probability {@code epsilon} and delegates to the
+ * wrapped search otherwise. Easy and Medium use this to vary their play. Supply a seeded
+ * {@link RandomGenerator} for repeatable tests.
  *
  * @param <S> the game state type
  * @param <M> the move type

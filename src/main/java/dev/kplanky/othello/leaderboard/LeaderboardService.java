@@ -6,8 +6,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Reads the leaderboard (spec §8/§9). The ranking work lives in Postgres window functions (see
- * {@link UserRepository#findLeaderboard()}); this just maps the projection to the API shape.
+ * Maps the ranks and percentiles computed by {@link UserRepository#findLeaderboard()} to public
+ * entries.
  */
 @Service
 public class LeaderboardService {

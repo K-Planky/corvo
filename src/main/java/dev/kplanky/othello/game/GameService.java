@@ -34,11 +34,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Game orchestration (spec §4/§9/§11). Owns the mapping between the engine and the persisted
- * {@link Game} and is the single place that mutates a game's position. Move application validates
- * legality through the engine, persists the new board + {@link Move} row + {@code moveCount}, and on
- * terminal resolves the outcome, all in one transaction, so the board and move history can never
- * diverge (§11). Participant/turn authorization (M4.5) and the AI auto-reply (M4.3) wrap this core.
+ * Applies moves and resolves outcomes. Each transaction keeps the {@link Game} snapshot, ordered
+ * move history and any PvP rating changes in sync. Bot replies and opponent notifications run after
+ * commit by default.
  */
 @Service
 public class GameService {
@@ -78,11 +76,8 @@ public class GameService {
     }
 
     /**
-     * Creates a {@code HUMAN_VS_AI} game for {@code userId}. The human takes the non-bot side; the
-     * bot side keeps a {@code null} player id (bots have no {@code User} row, §5). The board starts at
-     * the engine's initial position. When the bot plays Black it moves first, so its opening move is
-     * applied here through the shared move pipeline, recorded as move 1, leaving the freshly created
-     * game already on the human's (White) turn.
+     * Creates a practice game and returns the position on the human's first turn. The bot's seat
+     * has no user ID.
      */
     @Transactional
     public GameStateResponse createVsAiGame(UUID userId, BotDifficulty difficulty, BotSide botSide) {
@@ -97,7 +92,7 @@ public class GameService {
         game.setOpponentType(OpponentType.HUMAN_VS_AI);
         game.setBotSide(botSide);
         game.setBotDifficulty(difficulty);
-        // Capture the bot's fixed rating now so M7's Elo math reads it off the game (§8).
+        // Preserve the rating associated with this difficulty when the game began.
         game.setBotRating(botEngine.ratingFor(difficulty));
         if (botSide == BotSide.BLACK) {
             game.setWhitePlayerId(userId);
@@ -108,23 +103,14 @@ public class GameService {
         game = games.save(game);
 
         if (botSide == BotSide.BLACK) {
-            // Black moves first and here Black is the bot: play its opening move through the same
-            // pipeline so it's recorded as move 1 (keeping the board consistent with the replayable
-            // move list, §5) and the game lands on the human's (White) turn.
+            // Record Black's opening move in the same history as subsequent moves.
             applyToGame(game, botEngine.searchFor(difficulty).bestMove(mapper.toState(game)));
         }
 
         return toResponse(game, userId);
     }
 
-    /**
-     * Creates a {@code HUMAN_VS_HUMAN} game for a matched pair (spec §9/§15, M9.1). Both sides carry a
-     * player id; there is no bot ({@code botSide} stays {@code NONE}, {@code botDifficulty}/
-     * {@code botRating} null). The two players are assigned to Black/White at random, Black moves
-     * first, so a fixed order would systematically favour one queue position. The board starts at the
-     * engine's initial position (Black to move) and no opening move is applied (both sides are human).
-     * Returns the new game id; the caller reads each player's oriented view via {@link #getGameState}.
-     */
+    /** Creates a timed game for a matched pair and returns the ID shared by both players. */
     @Transactional
     public UUID createPvpGame(UUID playerA, UUID playerB) {
         Game game = new Game();
@@ -134,8 +120,7 @@ public class GameService {
         game.setBlackPlayerId(aIsBlack ? playerA : playerB);
         game.setWhitePlayerId(aIsBlack ? playerB : playerA);
         mapper.writeState(game, rules.initialState());
-        // Seed both time banks and start Black's clock (Black moves first). PvP-only: vs-AI games leave
-        // these null and are never swept for a timeout (spec §15, M10).
+        // Both players start with the same time. Black's clock starts immediately.
         long bank = clockProperties.initialMs();
         game.setBlackTimeMs(bank);
         game.setWhiteTimeMs(bank);
@@ -145,9 +130,8 @@ public class GameService {
     }
 
     /**
-     * Applies {@code move} to game {@code gameId} (spec §9/§11). Validation of legality is delegated
-     * to the engine; an illegal placement or illegal pass throws {@link IllegalArgumentException}
-     * (M4.5 maps that to 422). Participant/turn checks are layered on in M4.5.
+     * Applies one engine move without checking caller identity or scheduling a reply. Client
+     * requests must use {@link #submitMove} for authorization.
      */
     @Transactional
     public GameStateResponse applyMove(UUID gameId, OthelloMove move) {
@@ -157,16 +141,9 @@ public class GameService {
     }
 
     /**
-     * The vs-AI human-submit flow (spec §7/§9). Applies the human's {@code move} and returns the
-     * resulting state. The bot's reply is then computed <em>asynchronously</em> (M8): this method
-     * returns immediately after the human's move and publishes an {@link AiReplyRequested} event, and
-     * {@link AiReplyService} computes + applies the reply off the request thread and pushes it over
-     * WebSocket, so a multi-second Hard search never holds the HTTP request open. The returned view
-     * therefore reflects only the human's move; the bot's move arrives as a {@code MOVE_MADE} push.
-     *
-     * <p>When {@code bot.async-reply} is off the reply is played inline through the same transactional
-     * pipeline (clamped to {@code syncThinkCap}); this keeps the deterministic service tests free of a
-     * background worker racing their reads.
+     * Validates and records the caller's move. By default the response includes only that move.
+     * After commit, a listener notifies the PvP opponent or schedules the bot reply. With
+     * asynchronous replies disabled, the bot moves in the same transaction.
      */
     @Transactional
     public GameStateResponse submitMove(UUID gameId, UUID callerId, OthelloMove move) {
@@ -178,37 +155,23 @@ public class GameService {
             if (!async) {
                 playBotReplyIfDue(game);
             }
-            // Force the write now, inside the transaction, so a lost concurrent-move race surfaces here
-            // (and not as an unmapped failure at commit) where we can map it to 409.
+            // Flush here so a conflict can be reported as HTTP 409 before returning.
             games.flush();
         } catch (ObjectOptimisticLockingFailureException | DataIntegrityViolationException e) {
-            // Another submission for this position committed first (§11). Two concurrent submissions on
-            // the same game collide as EITHER a stale @Version on the game UPDATE OR a duplicate
-            // (game_id, move_number) on the Move insert, whichever the flush hits first (Hibernate
-            // orders the insert before the update, so a real two-submission race usually trips the unique
-            // index). Both mean the same thing; roll back and surface a 409 so the caller retries against
-            // the fresh state. The board is left exactly as the winning move set it.
+            // A race can violate either the game version or the unique move number.
             throw new ConcurrentMoveException(gameId, e);
         }
         if (async) {
-            // Fires after this transaction commits (AFTER_COMMIT), so the worker reads the committed
-            // move. Covers both the bot's reply and pushing GAME_OVER when the human's move was terminal.
+            // The listener also handles a human move that ended the game.
             events.publishEvent(new AiReplyRequested(gameId, callerId));
         } else if (game.getOpponentType() == OpponentType.HUMAN_VS_HUMAN) {
-            // PvP (M9.2): there is no bot reply, but the opponent isn't the one who POSTed, so they learn
-            // this move over WebSocket. Published in-tx, handled AFTER_COMMIT (so the push carries the
-            // committed board + any terminal Elo), the mirror of the vs-AI reply's push.
+            // The opponent needs a notification because only the mover receives the HTTP response.
             events.publishEvent(new PvpMoveApplied(gameId, callerId));
         }
         return toResponse(game, callerId);
     }
 
-    /**
-     * Reads game {@code gameId} after a committed PvP move and describes the WebSocket push owed to the
-     * mover's opponent (M9.2): the state oriented to the opponent (their legal moves now that the turn
-     * has flipped) and whether the move ended the game. Empty for a non-PvP or missing game. Read-only,
-     * the push itself is done by {@link PvpMoveNotifier} after this returns.
-     */
+    /** Builds the opponent's view of a committed PvP move, including their legal replies. */
     @Transactional(readOnly = true)
     public Optional<PvpMovePush> planPvpPush(UUID gameId, UUID moverId) {
         Game game = games.findById(gameId).orElse(null);
@@ -223,16 +186,9 @@ public class GameService {
     }
 
     /**
-     * Forfeits {@code gameId} if the side to move has run its time bank to zero (spec §15, M10),
-     * called per game by the scheduled sweep. Re-reads and re-checks inside this transaction so a move
-     * that committed between the sweep's candidate scan and here (refreshing {@code turnStartedAt}) is
-     * seen and no false forfeit is issued. If a move instead wins the race with this write, {@code
-     * flush} throws {@link ObjectOptimisticLockingFailureException}, which is deliberately <em>not</em>
-     * caught here: swallowing it can't rescue the transaction (the persistence context is already
-     * rollback-only, so commit would fail with {@code UnexpectedRollbackException}). It propagates out
-     * so the transaction rolls back cleanly and {@link TurnClockService#sweep()} skips this one game,
-     * the same "let the lock exception leave the transaction" pattern the human move path uses.
-     * Returns the terminal state to push as {@code GAME_OVER} when a forfeit happened, else empty.
+     * Recheck the active player's clock in a transaction for this game. If it has expired, award
+     * the opponent a rated win and return the final state for broadcast. A concurrent move can
+     * invalidate the version and roll back the forfeit.
      */
     @Transactional
     public Optional<GameStateResponse> forfeitExpiredTurn(UUID gameId) {
@@ -248,24 +204,15 @@ public class GameService {
             return Optional.empty(); // still has time on their clock
         }
         forfeit(game, toMove);
-        // Surface a lost race now: if a move committed first, flush throws and the transaction rolls
-        // back (see the Javadoc); otherwise this persists the forfeit inside the transaction.
+        // Flush before broadcasting so a concurrent update can still cancel this forfeit.
         games.flush();
-        // GAME_OVER is a broadcast to the game topic, so orientation is irrelevant (the game has ended
-        // and legalMoves are empty for everyone).
+        // A finished game has no legal moves, so both players see the same state.
         return Optional.of(toResponse(game, null));
     }
 
     /**
-     * Forfeits {@code gameId} against {@code offenderUserId} because their WebSocket dropped and the
-     * disconnect grace period lapsed without a reconnect (spec §15, M11.2), called per game by the
-     * disconnect sweep. Unlike a turn-clock timeout the offender is identified by user id, not the
-     * side-to-move: a disconnect forfeits regardless of whose turn it is. Re-reads and re-checks inside
-     * this transaction so a game a concurrent move (or another sweep) already ended returns empty and is
-     * skipped; the resolution reuses the same {@link #forfeit} path as the clock, so the present player
-     * gets a rated win. {@code flush} surfaces a lost race with a concurrent move as an optimistic-lock
-     * failure that propagates out (see {@link #forfeitExpiredTurn}). Returns the terminal state to push
-     * as {@code GAME_OVER} when a forfeit happened, else empty.
+     * Forfeit a player whose reconnect deadline has expired. Recheck participation and game status
+     * because the match may have ended during the grace period.
      */
     @Transactional
     public Optional<GameStateResponse> forfeitDisconnected(UUID gameId, UUID offenderUserId) {
@@ -284,12 +231,7 @@ public class GameService {
         return Optional.of(toResponse(game, null));
     }
 
-    /**
-     * Plans the async bot reply for {@code gameId} as seen by {@code humanId} (M8), read-only so the
-     * search in {@link AiReplyService} runs outside a transaction. Returns {@link BotReplyPlan.GameOver}
-     * when the human's move already ended the game, {@link BotReplyPlan.Reply} with the engine snapshot
-     * when it is the bot's turn, or {@link BotReplyPlan.Nothing} otherwise.
-     */
+    /** Load a snapshot for the worker so it can search without holding a database connection. */
     @Transactional(readOnly = true)
     public BotReplyPlan planBotReply(UUID gameId, UUID humanId) {
         Game game = games.findById(gameId).orElse(null);
@@ -307,9 +249,8 @@ public class GameService {
     }
 
     /**
-     * Applies the asynchronously-computed bot {@code move} through the shared pipeline (M8) and returns
-     * the new state oriented to {@code humanId}. Empty when it is no longer the bot's turn, the game
-     * was resolved or a concurrent write won the optimistic-lock race, so the worker pushes nothing.
+     * Recheck the turn before applying a background reply. An empty result tells the worker to skip
+     * publishing a stale move.
      */
     @Transactional
     public Optional<GameStateResponse> applyBotReply(UUID gameId, OthelloMove move, UUID humanId) {
@@ -328,10 +269,8 @@ public class GameService {
     }
 
     /**
-     * The per-game/per-turn anti-cheat (§9/§10), checked in the spec's exact order: (1) the caller is
-     * a participant (else 403); (2) the game is live and it is the caller's turn (else 409); (3) the
-     * move is in the server-computed legal-move set (else 422). The server, never the client,
-     * decides each verdict, so a forged or illegal move is rejected at the source.
+     * Check participation first (403), then game status and turn (409), then legality (422). This
+     * keeps move validation private to the player whose turn it is.
      */
     private void authorizeMove(Game game, UUID callerId, OthelloMove move) {
         Player side = sideOf(game, callerId);
@@ -344,8 +283,7 @@ public class GameService {
         if (game.getCurrentTurn() != side) {
             throw new NotYourTurnException(game.getId());
         }
-        // (3) Legality against the server's own legal-move set. A pass is legal only when the side to
-        // move has no placement available; any other move must be one of the generated legal squares.
+        // A pass is legal only when there are no placements.
         List<OthelloMove> legal = rules.getLegalMoves(mapper.toState(game));
         boolean ok = move.isPass() ? legal.isEmpty() : legal.contains(move);
         if (!ok) {
@@ -361,7 +299,7 @@ public class GameService {
         return toResponse(game, callerId);
     }
 
-    /** The full ordered move history of {@code gameId} (spec §9 replay). */
+    /** Returns moves in play order for replay. */
     @Transactional(readOnly = true)
     public List<MoveResponse> getMoveHistory(UUID gameId) {
         if (!games.existsById(gameId)) {
@@ -381,12 +319,8 @@ public class GameService {
     }
 
     /**
-     * Discards one of {@code callerId}'s own games from the Resume list. Deletion is deliberately
-     * narrow: only an in-progress {@code HUMAN_VS_AI} game the caller is seated in. A multiplayer match
-     * is rated and shared with an opponent (deleting it would wipe their live game with no forfeit/Elo
-     * handling); a finished game has {@code rating_history} rows and an already-applied Elo delta that a
-     * delete can't reverse. The child {@code moves} rows are cleared first, since their {@code game_id}
-     * FK has no {@code ON DELETE CASCADE}; an in-progress game has no {@code rating_history} yet.
+     * Only the owner can discard an unfinished practice game. Delete its moves first because the
+     * foreign key has no cascading delete.
      */
     @Transactional
     public void deleteGame(UUID gameId, UUID callerId) {
@@ -404,12 +338,7 @@ public class GameService {
         games.delete(game);
     }
 
-    /**
-     * Plays the bot's reply when it is due: a {@code HUMAN_VS_AI} game that is still in progress and
-     * now on the bot's side. The bot makes exactly one move, its difficulty's chosen move, or a pass
-     * when it has none, through {@link #applyToGame}. After the bot moves the turn returns to the
-     * human, so at most one reply is ever owed per human submission.
-     */
+    /** Synchronous replies follow the same rules as human moves, including forced passes. */
     private void playBotReplyIfDue(Game game) {
         if (game.getOpponentType() != OpponentType.HUMAN_VS_AI
                 || game.getStatus() != GameStatus.IN_PROGRESS) {
@@ -417,7 +346,7 @@ public class GameService {
         }
         Player botPlayer = botPlayer(game.getBotSide());
         if (botPlayer == null || game.getCurrentTurn() != botPlayer) {
-            return; // not the bot's turn (e.g. the human's move was terminal, or it's the human's turn)
+            return;
         }
         OthelloState state = mapper.toState(game);
         List<OthelloMove> legal = rules.getLegalMoves(state);
@@ -428,15 +357,12 @@ public class GameService {
     }
 
     /**
-     * Core move primitive (shared by creation's opening move, human moves, and the AI reply): reads
-     * the engine state from {@code game}, applies {@code move} (the engine validates legality),
-     * persists the {@link Move} row and the new board/{@code moveCount}, and resolves the outcome if
-     * the move ended the game. Runs in the caller's transaction.
+     * Applies one move to a managed game. The caller's transaction must cover both the snapshot
+     * update and the history insert.
      */
     void applyToGame(Game game, OthelloMove move) {
         if (game.getStatus() != GameStatus.IN_PROGRESS) {
-            // Refuse to act on an ended game: re-resolving it would double-count W/L/D. M4.5 layers
-            // the participant/turn checks ahead of this; this guard stands on its own for integrity.
+            // Resolving an ended game again would double-count the result.
             throw new GameNotInProgressException(game.getId());
         }
         OthelloState before = mapper.toState(game);
@@ -444,9 +370,7 @@ public class GameService {
         OthelloState after = rules.applyMove(before, move); // throws on an illegal move/pass
         int moveNumber = game.getMoveCount() + 1;
 
-        // Server-authoritative turn clock (spec §15, M10): charge the mover the time their turn took and
-        // restart the clock for the side to move next. PvP-only, a vs-AI game has null banks (the
-        // opening move and bot replies must not touch clocks). A pass consumes time too (it flows here).
+        // Charge elapsed time to the mover and start the opponent's clock at the same instant.
         if (isClocked(game)) {
             Instant now = Instant.now();
             long elapsed = Duration.between(game.getTurnStartedAt(), now).toMillis();
@@ -458,8 +382,8 @@ public class GameService {
         if (move.isPass()) {
             moves.save(Move.pass(game.getId(), moveNumber, mover));
         } else {
-            // Discs that changed owner: opponent discs before the move that are the mover's after it.
-            // The placed square was empty before, so it is excluded, these are exactly the flips.
+            // Intersect the opponent's previous discs with the mover's new discs to exclude the
+            // newly placed disc from the capture mask.
             long flipped = before.discs(mover.opponent()) & after.discs(mover);
             moves.save(Move.placement(game.getId(), moveNumber, mover, move.square(), flipped));
         }
@@ -472,57 +396,36 @@ public class GameService {
         }
     }
 
-    /** Resolves a terminal game by disc count (double-pass/full board): winner = higher disc count. */
     private void finish(Game game, OthelloState terminal) {
         resolveOutcome(game, rules.winner(terminal));
     }
 
     /**
-     * Applies a resolved outcome to {@code game}: always sets {@code status}/{@code winnerId} from
-     * {@code winner} ({@link Optional#empty()} ⇒ draw), then records the competitive result, both
-     * players' W/L/D counters + symmetric Elo, <em>only for PvP</em>. A vs-AI game is unrated practice
-     * (§8): it ends and shows a result but leaves no competitive trace (no Elo, W/L/D, or games-played).
-     * Shared by {@link #finish} (winner from the board) and {@link #forfeit} (winner forced by a
-     * timeout, already PvP-only at its callers), so both reach the identical rating path.
+     * Records the outcome for both played finishes and forfeits. Only PvP results count toward
+     * player statistics and Elo.
      */
     private void resolveOutcome(Game game, Optional<Player> winner) {
         game.setStatus(winner.map(GameService::wonStatus).orElse(GameStatus.DRAW));
-        // winnerId is the winning *human*; null when a bot wins or it's a draw (§5, Appendix C A1).
+        // A bot win and a draw both leave winnerId null.
         game.setWinnerId(winner.map(side -> playerId(game, side)).orElse(null));
 
-        // Only PvP games are rated, a vs-AI game records nothing (§8). Return after status/winnerId so
-        // the practice game still finishes and displays its result.
         if (game.getOpponentType() != OpponentType.HUMAN_VS_HUMAN) {
             return;
         }
 
-        // Snapshot each side's opponent rating BEFORE either side's rating is updated, so the symmetric
-        // update is order-independent (§8): otherwise WHITE would be scored against BLACK's
-        // already-updated rating (and their deltas wouldn't sum to zero). Both sides are human here.
+        // Read both ratings before updating either player so the order cannot affect the result.
         int blackOpponentRating = opponentRatingFor(game, Player.BLACK);
         int whiteOpponentRating = opponentRatingFor(game, Player.WHITE);
         recordResult(game, Player.BLACK, winner, blackOpponentRating);
         recordResult(game, Player.WHITE, winner, whiteOpponentRating);
     }
 
-    /**
-     * Forfeits the game against {@code offender} (spec §15): a flag-fall (M10 turn-clock timeout) or a
-     * lapsed disconnect grace (M11.2) is a competitive loss, so the opponent is awarded a rated win,
-     * {@code status} = the opponent's {@code *_WON}, {@code winnerId} = the opponent human, and
-     * symmetric Elo applied, reusing the terminal outcome path. Both forfeit causes resolve here so a
-     * player cannot escape a losing position by stalling or pulling the plug; {@code ABANDONED} stays
-     * unused (a no-contest status kept available for a future admin/void action).
-     */
+    /** A timeout or expired grace period awards the opponent a win regardless of disc count. */
     private void forfeit(Game game, Player offender) {
         resolveOutcome(game, Optional.of(offender.opponent()));
     }
 
-    /**
-     * Updates the human on {@code side}: their denormalized W/L/D counters <em>and</em> their Elo
-     * rating (spec §5/§8), scored against {@code opponentRating} (snapshotted before any update). Only
-     * reached for PvP now (§8), where both sides are human; the null-userId guard is retained as
-     * defensive dead code (a rated game never has a bot side).
-     */
+    /** Update totals and Elo using the opponent's rating before either result was applied. */
     private void recordResult(Game game, Player side, Optional<Player> winner, int opponentRating) {
         UUID userId = playerId(game, side);
         if (userId == null) {
@@ -543,11 +446,7 @@ public class GameService {
         updateRating(game, user, opponentRating, score);
     }
 
-    /**
-     * Applies the Elo change for {@code user} from this terminal PvP game and records it in
-     * {@link RatingHistory} for the stats/graph endpoint (spec §8/§9). {@code opponentRating} is the
-     * other human's pre-update rating, snapshotted before either side moves.
-     */
+    /** Save the new rating and its history entry together. */
     private void updateRating(Game game, User user, int opponentRating, double score) {
         int oldRating = user.getEloRating();
         int newRating = Elo.updatedRating(oldRating, opponentRating, score);
@@ -555,12 +454,7 @@ public class GameService {
         ratings.save(new RatingHistory(user.getId(), game.getId(), oldRating, newRating));
     }
 
-    /**
-     * The rating the player on {@code side} is scored against, the other human's rating, read here
-     * <em>before</em> any update (see {@link #finish}) so the symmetric update is order-independent.
-     * Only PvP games are rated (§8), so the opponent is always a human; the {@code getBotRating}
-     * fallback is unreachable dead code kept for safety.
-     */
+    /** PvP opponents have user accounts. The fallback reads the fixed rating on a bot game. */
     private int opponentRatingFor(Game game, Player side) {
         UUID opponentId = playerId(game, side.opponent());
         if (opponentId != null) {
@@ -578,11 +472,7 @@ public class GameService {
         return side == Player.BLACK ? game.getBlackPlayerId() : game.getWhitePlayerId();
     }
 
-    /**
-     * Builds the state view for {@code callerId}, including the moves they may currently play and, for
-     * a clocked PvP game, each side's live remaining time (§15). Remaining is {@code null} on an
-     * unclocked (vs-AI) game.
-     */
+    /** Builds a player-specific view with legal moves and the current time left on each clock. */
     private GameStateResponse toResponse(Game game, UUID callerId) {
         return GameStateResponse.of(
                 game,
@@ -637,9 +527,8 @@ public class GameService {
     }
 
     /**
-     * The live remaining bank in milliseconds for {@code side} (spec §15, M10). The side to move counts
-     * down from {@code turnStartedAt} (clamped at 0); the idle side's bank is frozen at its stored
-     * value. Returns {@code null} for an unclocked (vs-AI) game, callers surface that as "no clock".
+     * Returns milliseconds remaining, or null for untimed games. Only the active player's clock
+     * counts down, and both clocks stop when the game ends.
      */
     Long effectiveRemainingMs(Game game, Player side) {
         if (!isClocked(game)) {

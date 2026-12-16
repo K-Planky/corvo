@@ -12,13 +12,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Alpha-beta pruning (spec §7, M6 rung 3), the two AI-engine tests the spec names for this rung,
- * both measured against rung 2 ({@link NegamaxSearch}): (1) <b>correctness</b>, alpha-beta returns
- * the same best move as full-width negamax for the same position+depth, across a hand-checked fixture
- * and a fuzz of random positions/depths; and (2) the <b>perf assertion</b>, alpha-beta evaluates
- * <em>strictly fewer</em> nodes than negamax wherever the branching admits pruning. Negamax already
- * cross-checks itself against an independent textbook minimax, so matching negamax move-for-move
- * transitively pins alpha-beta to the true optimum.
+ * Compares alpha-beta with full-width {@link NegamaxSearch} using identical move order. Pruning
+ * should reduce the node count without changing the selected move.
  */
 class AlphaBetaSearchTest {
 
@@ -32,8 +27,6 @@ class AlphaBetaSearchTest {
         return 1L << square;
     }
 
-    // --- Correctness: hand-checked shallow position ---------------------------------------------
-
     @Test
     void depthOnePicksTheKnownOptimalMove() {
         // Black to move with exactly two legal moves: a1 (square 0) flips 2 → parity +4;
@@ -46,8 +39,6 @@ class AlphaBetaSearchTest {
         OthelloMove best = new AlphaBetaSearch<>(rules, PARITY, 1).bestMove(state);
         assertThat(best.square()).isEqualTo(0);
     }
-
-    // --- Correctness: identical best move to full-width negamax ----------------------------------
 
     @Test
     void alphaBetaPicksTheSameMoveAsNegamaxAcrossRandomPositionsAndDepths() {
@@ -72,9 +63,8 @@ class AlphaBetaSearchTest {
 
     @Test
     void internalForcedPassIsTraversedNotMishandled() {
-        // A position whose mover has a move that hands the opponent a non-terminal position with no
-        // legal move (a forced pass inside the tree). Alpha-beta must walk GameRules.pass without
-        // throwing and still agree with negamax.
+        // Force a pass inside the search tree to check that pruning preserves the correct turn and
+        // score.
         Random rng = new Random(7L);
         boolean covered = false;
         for (int i = 0; i < 5000 && !covered; i++) {
@@ -97,8 +87,6 @@ class AlphaBetaSearchTest {
         }
         assertThat(covered).as("a tree-internal forced pass was actually exercised").isTrue();
     }
-
-    // --- Perf: strictly fewer nodes than negamax ------------------------------------------------
 
     @Test
     void alphaBetaVisitsStrictlyFewerNodesThanNegamaxOnTheInitialPosition() {
@@ -146,8 +134,6 @@ class AlphaBetaSearchTest {
         assertThat(strictlyFewer).isGreaterThan((compared * 9) / 10);
     }
 
-    // --- Contract -------------------------------------------------------------------------------
-
     @Test
     void bestMoveRejectsAPositionWithNoLegalMove() {
         OthelloState noMoves = new OthelloState(bit(0) | bit(1), 0L, Player.BLACK, 0);
@@ -165,8 +151,6 @@ class AlphaBetaSearchTest {
         assertThatThrownBy(() -> new AlphaBetaSearch<>(rules, PARITY, 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
-
-    // --- Helpers --------------------------------------------------------------------------------
 
     private List<Integer> squares(List<OthelloMove> moves) {
         return moves.stream().map(OthelloMove::square).sorted().toList();

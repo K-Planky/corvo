@@ -27,11 +27,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 
 /**
- * M4.3 acceptance (spec §7): after a human move the bot replies through the same transactional apply
- * pipeline, and in a forced-pass position the bot passes rather than moving. The reply is synchronous
- * in this slice (M8 moves it off-thread + WS push). The bot now plays the M6 difficulty engine
- * (iterative deepening) rather than M4's random rung; these assertions stay behaviour-agnostic (a
- * legal reply / a forced pass), so they hold for either.
+ * With synchronous replies enabled, each submission records the human's move and any bot response
+ * in one transaction. Check legality and replay without assuming a particular bot move.
  */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -114,8 +111,8 @@ class GameAiReplyTest {
 
     @Test
     void botPassesWhenItHasNoLegalMove() {
-        // Crafted live position: Black=a1,b1 ; White=c1. Black's only legal move is d1, which flips c1
-        // and wipes White off the board, leaving the bot (White) with no move, it must pass.
+        // Playing d1 captures White's only disc on c1. The bot must pass on the partially filled
+        // board.
         Game crafted = new Game();
         crafted.setOpponentType(OpponentType.HUMAN_VS_AI);
         crafted.setBotSide(BotSide.WHITE);
@@ -164,7 +161,7 @@ class GameAiReplyTest {
         }
 
         assertThat(game.getStatus()).isNotEqualTo(GameStatus.IN_PROGRESS);
-        // vs-AI is unrated practice (§8): the game finishes but adds nothing to the human's record.
+        // Practice games leave the player's competitive record unchanged.
         assertThat(users.findById(humanId).orElseThrow().getGamesPlayed()).isZero();
 
         // Replaying the recorded history from the initial position reproduces the stored board: the

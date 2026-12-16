@@ -5,8 +5,7 @@ import Lobby from './Lobby';
 import type { GameState, MatchmakingStatus, User } from './types';
 import type { GameEvent } from './ws';
 
-// Mock the API boundary so the test drives the matchmaking flow without a server. `ApiError` must be
-// a real class since Lobby does `instanceof ApiError`.
+// Keep ApiError as a class so the lobby's instanceof check works.
 vi.mock('./api', () => ({
   createGame: vi.fn(),
   getGame: vi.fn(),
@@ -18,8 +17,7 @@ vi.mock('./api', () => ({
 }));
 import { deleteGame, getGame, joinQueue, leaveQueue, listGames } from './api';
 
-// Mock the WS boundary: capture the event + onReady callbacks so the test can fire the "subscribed"
-// signal (which triggers the queue join) and simulate a MATCH_FOUND push.
+// Control when the subscription is ready and when a match arrives.
 let pushEvent: (event: GameEvent) => void = () => {};
 let ready: () => void = () => {};
 const closeSub = vi.fn();
@@ -75,7 +73,7 @@ describe('Lobby matchmaking', () => {
     expect(screen.getByText(/waiting for an opponent/i)).toBeInTheDocument();
 
     await act(async () => {
-      ready(); // the socket connected, now the queue join fires.
+      ready();
     });
     expect(joinQueue).toHaveBeenCalledTimes(1);
   });
@@ -110,7 +108,7 @@ describe('Lobby matchmaking', () => {
     await waitFor(() => expect(onOpenGame).toHaveBeenCalledWith(matched));
     expect(getGame).toHaveBeenCalledWith('g-sync');
 
-    // The joiner also receives a MATCH_FOUND push for the same game, it must not open a second time.
+    // The join response and the push refer to the same game. Open it once.
     act(() => pushEvent({ type: 'MATCH_FOUND', state: matched }));
     expect(onOpenGame).toHaveBeenCalledTimes(1);
   });
@@ -150,7 +148,7 @@ describe('Lobby matchmaking', () => {
     });
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    // The join resolves MATCHED only now, after the cancel; it must not yank the user into a game.
+    // A late match response must respect the cancellation.
     await act(async () => {
       resolveJoin({ status: 'MATCHED', gameId: 'g-late' });
     });
@@ -198,7 +196,6 @@ describe('Lobby Resume, delete', () => {
 
     expect(confirm).toHaveBeenCalled();
     await waitFor(() => expect(deleteGame).toHaveBeenCalledWith('g1'));
-    // The row is gone, with no games left, the Resume card disappears too.
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /delete match/i })).not.toBeInTheDocument(),
     );
@@ -222,7 +219,6 @@ describe('Lobby Resume, delete', () => {
     vi.mocked(listGames).mockResolvedValue([makeGame('pvp1')]); // HUMAN_VS_HUMAN
     render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
 
-    // The resume row renders, but there is no delete affordance for a PvP match.
     await screen.findByText(/vs opponent/i);
     expect(screen.queryByRole('button', { name: /delete match/i })).not.toBeInTheDocument();
   });

@@ -13,8 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Registration use case (spec §5/§10): hash the password with BCrypt, persist the user, and issue a
- * JWT. A duplicate username is rejected with a {@link DuplicateRegistrationException} (409).
+ * Issues a signed token on registration or login and reloads the current user from the database.
  */
 @Service
 public class AuthService {
@@ -23,11 +22,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
-    /**
-     * A throwaway BCrypt hash compared against when the username is unknown, so a missing user and a
-     * wrong password both pay the (~100ms) hashing cost, closes the timing side-channel that would
-     * otherwise let an attacker enumerate valid usernames.
-     */
+    /** Keep the BCrypt cost comparable for unknown users and incorrect passwords. */
     private final String dummyHash;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService) {
@@ -39,8 +34,7 @@ public class AuthService {
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
-        // Pre-check for a friendly 409. The DB unique constraints (V2) are the authoritative guard
-        // against the check-then-insert race; the catch below maps that to the same 409.
+        // The unique index also covers concurrent registrations that pass this check.
         if (users.existsByUsername(request.username())) {
             throw new DuplicateRegistrationException("username already taken");
         }
@@ -50,7 +44,6 @@ public class AuthService {
         try {
             user = users.saveAndFlush(user);
         } catch (DataIntegrityViolationException e) {
-            // Lost the race against a concurrent registration; the unique index rejected the insert.
             throw new DuplicateRegistrationException("username already registered");
         }
 
@@ -65,8 +58,6 @@ public class AuthService {
     @Transactional(readOnly = true)
     public AuthResponse login(LoginRequest request) {
         User user = users.findByUsername(request.username()).orElse(null);
-        // Always run a BCrypt comparison (against a dummy hash when the user is absent) so the
-        // response time can't be used to tell a real username from a fake one.
         String hash = user != null ? user.getPasswordHash() : dummyHash;
         boolean matches = passwordEncoder.matches(request.password(), hash);
         if (user == null || !matches) {
@@ -75,12 +66,7 @@ public class AuthService {
         return new AuthResponse(jwtService.issueToken(user), UserResponse.from(user));
     }
 
-    /**
-     * The current user behind a valid JWT (spec §9, {@code GET /api/auth/me}). Lets a returning
-     * client rehydrate its session from a stored token without re-entering credentials, and re-read
-     * its now-current Elo after a game. A token whose user no longer exists is treated as invalid
-     * (401) so the client clears it and falls back to the sign-in screen.
-     */
+    /** Reload the account and its current rating. A token for a deleted user yields HTTP 401. */
     @Transactional(readOnly = true)
     public UserResponse me(UUID userId) {
         return users.findById(userId).map(UserResponse::from).orElseThrow(InvalidCredentialsException::new);

@@ -42,11 +42,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M10.2 acceptance (spec §15): each side's remaining time is surfaced in game state and in the
- * WebSocket push. {@code GET /api/games/{id}} and the {@code MOVE_MADE} payload carry
- * {@code blackTimeRemainingMs}/{@code whiteTimeRemainingMs} for a clocked PvP game (and {@code null}
- * for an unclocked vs-AI game), and a move decrements the mover's bank by the time their turn took,
- * proving the clock is maintained server-side.
+ * HTTP snapshots and WebSocket events report both clocks in milliseconds. A move charges only the
+ * player who took the turn. Untimed games carry null values.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)
@@ -134,8 +131,6 @@ class TurnClockStateTest {
         assertThat(get.get("blackTimeRemainingMs").isNull()).isTrue();
         assertThat(get.get("whiteTimeRemainingMs").isNull()).isTrue();
     }
-
-    // --- helpers ---------------------------------------------------------------------------------
 
     private record Account(UUID id, String token) {}
 

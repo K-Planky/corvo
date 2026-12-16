@@ -14,11 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * M5.5 (spec §13): the SPA shell is served same-origin by this app and must load without auth,
- * while the API stays protected. The static files are bundled into the image at build time and are
- * NOT on the test classpath, so a permitted-but-absent path resolves to 404, crucially never 401,
- * which is what a blocked request returns. We assert "not 401" so the test pins the security rule,
- * not resource presence.
+ * The Docker build supplies the SPA assets. A missing file can return 404 in tests. A 401 would
+ * mean the sign-in page itself requires authentication.
  */
 @SpringBootTest
 @AutoConfigureMockMvc

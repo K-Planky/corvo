@@ -1,12 +1,5 @@
-// The 8x8 Othello board, rendered purely from the server's `cells` string. Squares the server
-// marked legal are highlighted and clickable; everything else is presentational. No game logic
-// here, a click just reports the square index up to the caller.
-//
-// Discs animate on change: a freshly placed disc pops in, and a captured disc does a 3D flip from
-// its old colour to its new one. We detect what changed by diffing the previous `cells` against the
-// current one (kept in a ref). Each animation needs a painted frame plus its duration to be seen, so
-// GameView staggers the human move and the bot's WebSocket reply (STAGE_MS) rather than letting a
-// fast reply overwrite the human-move frame before it animates, see GameView's showState.
+// Render the server's board and legal moves. GameView spaces out updates so each capture can
+// animate.
 
 import { useRef } from 'react';
 import type { Player } from './types';
@@ -31,12 +24,8 @@ export default function Board({
 }: BoardProps) {
   const legal = new Set(legalMoves);
 
-  // Previous board, for the flip/pop change detection. We hold the *pre-change* board and only
-  // advance it when `cells` actually changes, not on every render. So a captured disc keeps
-  // rendering as the same <flipper> element (stable key) across re-renders that *don't* change the
-  // board, e.g. the parent toggling `busy`/`staging` mid-flip, and React preserves the in-flight
-  // CSS animation instead of swapping in a static disc and cutting it short. (Updating prev in an
-  // effect instead would make any such re-render drop the animation early.)
+  // Advance the previous board only when the cells change. A clock tick or busy-state update during
+  // a flip must preserve the animated element until the next position.
   const prevRef = useRef(cells);
   const curRef = useRef(cells);
   if (cells !== curRef.current) {
@@ -91,9 +80,8 @@ export default function Board({
 const CASCADE_STEP_MS = 70;
 
 /**
- * Stagger a captured disc's flip by its distance from the nearest just-placed disc, so a captured
- * line ripples outward from the move rather than flipping all at once. Discs hold their old colour
- * until their flip fires (the animation's pre-delay state), which is what makes the sweep read.
+ * Stagger captures outward from the nearest new disc. Chebyshev distance counts horizontal,
+ * vertical and diagonal steps equally.
  */
 function flipDelay(square: number, placed: number[]): number {
   if (placed.length === 0) return 0;
@@ -107,25 +95,15 @@ function flipDelay(square: number, placed: number[]): number {
   return Math.max(0, nearest - 1) * CASCADE_STEP_MS;
 }
 
-/** A disc, animated by how it changed from `before`: flipped (was the other colour) or just placed. */
 function renderDisc(square: number, cell: string, before: string, delayMs: number) {
   const color = cell === 'B' ? 'black' : 'white';
 
   if (before !== '.' && before !== cell) {
-    // Captured: 3D flip from the old colour (front) to the new one (back). A changing key remounts
-    // the element so the flip animation replays every time this square is captured again. The delay
-    // staggers the flip for the outward cascade.
-    //
-    // The drop shadow lives on a separate, non-rotating layer behind the flipper rather than on the
-    // rotating faces. A box-shadow on a face only paints while that face is front-facing, so a disc
-    // waiting its turn in a cascade (holding its old colour, edge-up, before its delay elapses) would
-    // otherwise look flat, its shadow vanishing until it flips. The static layer keeps the shadow in
-    // every phase: waiting, flipping, and at rest.
+    // Include the new colour in the key so another capture on this square restarts the flip.
     const from = before === 'B' ? 'black' : 'white';
     return (
       <span className="flip-wrap" key={`${square}-flip-${cell}`}>
-        {/* The shadow layer squashes in lockstep with the flip (same delay), so its hollow circle
-            collapses to a thin line as the disc turns edge-on instead of showing through behind it. */}
+        {/* Use the same delay so the shadow narrows as the disc turns edge-on. */}
         <span className="flip-shadow" style={{ animationDelay: `${delayMs}ms` }} aria-hidden="true" />
         <span className="flipper" style={{ animationDelay: `${delayMs}ms` }}>
           <span className={`disc face disc-${from}`} />
@@ -135,7 +113,6 @@ function renderDisc(square: number, cell: string, before: string, delayMs: numbe
     );
   }
   if (before === '.') {
-    // Freshly placed onto an empty square: pop in.
     return <span className={`disc disc-${color} disc-pop`} key={`${square}-place-${cell}`} />;
   }
   return <span className={`disc disc-${color}`} />;

@@ -9,12 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-/**
- * M0.2 + M2.4 acceptance: proves the DB + Flyway + Testcontainers path end-to-end. The app boots
- * against a real Postgres (Testcontainers), Flyway applies V1 (baseline) then V2 (core schema) on
- * startup, and we assert both were recorded as successful migrations in {@code flyway_schema_history}
- * and that V2's core schema objects (tables, unique constraints, the gameId-leading index) exist.
- */
+/** Verifies the Flyway history and schema on a fresh PostgreSQL database. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 class FlywayMigrationTest {
@@ -24,9 +19,7 @@ class FlywayMigrationTest {
 
     @Test
     void baselineMigrationIsAppliedAgainstPostgres() {
-        // Flyway ran on startup against a real Postgres (Testcontainers @ServiceConnection) and
-        // recorded the V1 baseline as the first, successful migration. These queries also prove the
-        // DataSource is reachable end-to-end.
+        // The empty baseline still needs a successful entry in the migration history.
         String firstVersion = jdbcTemplate.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE installed_rank = 1", String.class);
         assertThat(firstVersion).isEqualTo("1");
@@ -38,7 +31,6 @@ class FlywayMigrationTest {
 
     @Test
     void coreSchemaMigrationIsApplied() {
-        // V2 applied cleanly, immediately after V1 (V1 + V2 apply on a fresh Postgres).
         assertThat(jdbcTemplate.queryForObject(
                         "SELECT success FROM flyway_schema_history WHERE version = '2'", Boolean.class))
                 .isTrue();
@@ -46,13 +38,11 @@ class FlywayMigrationTest {
                         "SELECT version FROM flyway_schema_history WHERE installed_rank = 2", String.class))
                 .isEqualTo("2");
 
-        // All four core tables exist.
         assertThat(tableExists("users")).isTrue();
         assertThat(tableExists("games")).isTrue();
         assertThat(tableExists("moves")).isTrue();
         assertThat(tableExists("rating_history")).isTrue();
 
-        // Unique constraints: username unique; moveNumber unique per game.
         assertThat(uniqueConstraintExists("uq_users_username")).isTrue();
         assertThat(uniqueConstraintExists("uq_moves_game_move_number")).isTrue();
 

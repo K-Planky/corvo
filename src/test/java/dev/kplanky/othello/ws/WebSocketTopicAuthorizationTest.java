@@ -35,9 +35,8 @@ import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
 
 /**
- * M8.2 acceptance (spec §9/§10): {@code /topic/games/{id}} is subscribable only by a participant, a
- * participant's subscription receives the game's pushes; a non-participant's {@code SUBSCRIBE} is
- * rejected by the interceptor.
+ * Only participants can subscribe to a game's topic. A rejected subscription must receive no game
+ * events.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(TestcontainersConfiguration.class)

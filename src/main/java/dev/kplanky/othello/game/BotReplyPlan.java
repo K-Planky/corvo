@@ -5,20 +5,18 @@ import dev.kplanky.othello.engine.othello.OthelloState;
 import dev.kplanky.othello.game.dto.GameStateResponse;
 
 /**
- * What the async AI worker should do for a vs-AI game after a human move committed (M8). Computed by
- * {@link GameService#planBotReply} in a read-only transaction so the (potentially multi-second) search
- * in {@link AiReplyService} runs <em>outside</em> any transaction, no DB connection is held while the
- * bot thinks.
+ * A snapshot of the bot's next action. {@link GameService#planBotReply} finishes its read
+ * transaction before {@link AiReplyService} starts searching, freeing the database connection.
  */
 public sealed interface BotReplyPlan
         permits BotReplyPlan.GameOver, BotReplyPlan.Reply, BotReplyPlan.Nothing {
 
-    /** The human's move was itself terminal: push {@code GAME_OVER}, schedule no reply. */
+    /** The human move ended the game. Publish the result without searching. */
     record GameOver(GameStateResponse state) implements BotReplyPlan {}
 
-    /** It is the bot's turn: search {@code state} at {@code difficulty}, then apply + push the reply. */
+    /** Search this position and apply the chosen move. */
     record Reply(OthelloState state, BotDifficulty difficulty) implements BotReplyPlan {}
 
-    /** Nothing to do (not a live vs-AI game on the bot's turn), e.g. a lost race. */
+    /** No reply is due, for example if another worker already moved. */
     record Nothing() implements BotReplyPlan {}
 }

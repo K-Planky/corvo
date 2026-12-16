@@ -34,8 +34,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * M7.3 acceptance (spec §9): {@code GET /api/users/{id}/stats} returns a user's W/L/D + current
- * rating + chronological {@code RatingHistory}, is a public read, and 404s for an unknown user.
+ * Checks that public stats include current PvP totals and rating changes in chronological order.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -84,7 +83,7 @@ class UserStatsTest {
 
     @Test
     void returnsCountersRatingAndOrderedHistory() {
-        // Only PvP is rated (spec §8): two full PvP games → two terminal outcomes → two history rows.
+        // Each completed PvP game adds one entry to this player's history.
         playPvpToTerminal();
         playPvpToTerminal();
 

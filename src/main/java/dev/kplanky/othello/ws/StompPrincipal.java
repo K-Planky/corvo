@@ -4,9 +4,8 @@ import java.security.Principal;
 import java.util.UUID;
 
 /**
- * The authenticated identity attached to a STOMP session by {@link StompAuthChannelInterceptor}
- * (spec §10). {@link #getName()} returns the user id so per-user destinations
- * ({@code /user/{userId}/queue/...}) route correctly; the username rides along for convenience.
+ * Uses the authenticated user ID as the principal name so the broker can route personal
+ * notifications across the user's sessions.
  */
 public record StompPrincipal(UUID userId, String username) implements Principal {
 

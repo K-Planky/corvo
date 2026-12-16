@@ -1,6 +1,4 @@
-// Shapes mirrored from the server DTOs (spec §9). The client is a thin view over these, it never
-// recomputes game logic, it only renders what the server reports and posts the moves the server
-// says are legal.
+// The server supplies the board, legal moves and outcomes for the client to render.
 
 export type Player = 'BLACK' | 'WHITE';
 export type BotSide = 'BLACK' | 'WHITE';
@@ -24,8 +22,7 @@ export interface AuthResponse {
   user: User;
 }
 
-/** Result of joining the matchmaking queue (spec §9/§15). `MATCHED` means an opponent was already
- *  waiting and this call created the game (`gameId` set); `QUEUED` means we're now waiting for one. */
+/** `gameId` is present only when another player was already waiting. */
 export interface MatchmakingStatus {
   status: 'QUEUED' | 'MATCHED';
   gameId: string | null;
@@ -39,8 +36,8 @@ export interface GameState {
   // Null for a human-vs-human game (no bot); set only for HUMAN_VS_AI.
   botSide: BotSide | null;
   botDifficulty: Difficulty | null;
-  // `cells` is the render-ready board: 64 chars indexed row*8+col, each 'B' | 'W' | '.'. We read
-  // this rather than the raw bitboards, which can't survive JSON's 53-bit number precision.
+  // Each of the 64 squares at row * 8 + col holds 'B', 'W' or '.'. JavaScript numbers cannot
+  // represent every 64-bit bitboard exactly.
   cells: string;
   currentTurn: Player;
   status: GameStatus;
@@ -49,13 +46,11 @@ export interface GameState {
   blackDiscs: number;
   whiteDiscs: number;
   legalMoves: number[];
-  // Each side's remaining turn-clock bank in ms (spec §15, M10): side to move counts down, idle side
-  // frozen. Both null for an unclocked vs-AI game ⇒ the client shows no clock.
+  // Time left in milliseconds. Only the active clock runs. Both values are null in untimed games.
   blackTimeRemainingMs: number | null;
   whiteTimeRemainingMs: number | null;
 }
 
-/** One point on a user's rating timeline (mirrors the server `RatingHistoryEntry`, spec §8/§9). */
 export interface RatingHistoryPoint {
   gameId: string;
   oldRating: number;
@@ -64,7 +59,6 @@ export interface RatingHistoryPoint {
   createdAt: string;
 }
 
-/** Public per-user stats (mirrors the server `UserStatsResponse`, spec §9), no email (PII). */
 export interface UserStats {
   id: string;
   username: string;
@@ -76,18 +70,15 @@ export interface UserStats {
   ratingHistory: RatingHistoryPoint[];
 }
 
-/** True once the game has reached a terminal result. */
 export function isOver(game: GameState): boolean {
   return game.status !== 'IN_PROGRESS';
 }
 
-/** The side the human plays, the side the bot does not (vs-AI only). */
+/** Only valid for games against a bot. */
 export function humanSide(game: GameState): Player {
   return game.botSide === 'BLACK' ? 'WHITE' : 'BLACK';
 }
 
-/** The side the signed-in viewer plays. In PvP it's derived from the player ids; in vs-AI it's the
- *  non-bot side (the viewer is always the human). */
 export function viewerSide(game: GameState, userId: string): Player {
   if (game.opponentType === 'HUMAN_VS_HUMAN') {
     return game.blackPlayerId === userId ? 'BLACK' : 'WHITE';

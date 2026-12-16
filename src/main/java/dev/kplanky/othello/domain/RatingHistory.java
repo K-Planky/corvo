@@ -10,10 +10,7 @@ import java.time.Instant;
 import java.util.UUID;
 import org.hibernate.annotations.CreationTimestamp;
 
-/**
- * One Elo rating change for a user resulting from a terminal game (spec §5/§8). Cheap audit trail
- * that backs the stats/graph endpoint (§9). Records the before/after ratings and the delta.
- */
+/** A player's Elo change after a rated PvP game, used to build the rating history. */
 @Entity
 @Table(name = "rating_history")
 public class RatingHistory {

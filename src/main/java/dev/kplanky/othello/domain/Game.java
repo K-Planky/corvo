@@ -16,15 +16,12 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
- * A single game (spec §5). The current position is stored denormalized as two bitboards
- * ({@code boardBlack}/{@code boardWhite}, see §5 board representation) for O(1) load, while the full
- * {@link Move} list enables replay/resume, the redundancy is intentional.
+ * The game row holds the current position so resuming a game takes a single read. The ordered
+ * {@link Move} history supports replay. Optimistic locking prevents two moves from updating the
+ * same position.
  *
- * <p>Player references are stored as nullable {@code UUID} columns ({@code null} when that side is a
- * bot, bots have no {@code User} row). {@code winnerId} is set only to a winning human; it stays
- * {@code null} when a bot wins, so {@code status} is the authoritative outcome (Appendix C, A1).
- *
- * <p>{@code version} is the optimistic lock guarding concurrent move application (§11).
+ * <p>Bot seats have no user ID. Read {@code status} to determine the outcome because
+ * {@code winnerId} is null for both bot wins and draws.
  */
 @Entity
 @Table(name = "games")
@@ -52,11 +49,7 @@ public class Game {
     @Column(name = "bot_difficulty", length = 16)
     private BotDifficulty botDifficulty;
 
-    /**
-     * The bot's fixed Elo rating (1000/1500/1800), captured from the difficulty at creation so M7's
-     * rating math reads it directly and historical games keep the rating they were played at.
-     * {@code null} for human-vs-human games (no bot).
-     */
+    /** The difficulty's rating at creation, preserved if the mapping changes. Null for PvP. */
     @Column(name = "bot_rating")
     private Integer botRating;
 
@@ -71,9 +64,8 @@ public class Game {
     private Player currentTurn;
 
     /**
-     * Consecutive passes leading up to {@link #currentTurn}, completing the O(1) state snapshot so
-     * double-pass termination (§6/§14) doesn't require replaying the move list. Reset to 0 by any
-     * placement; reaches 2 only in a terminal (ended) game.
+     * Storing the pass count lets the engine detect two consecutive passes without replaying moves.
+     * A placement resets the count.
      */
     @Column(name = "consecutive_passes", nullable = false)
     private int consecutivePasses = 0;
@@ -89,20 +81,18 @@ public class Game {
     private int moveCount = 0;
 
     /**
-     * Black's remaining time bank in milliseconds, as of the start of the current turn (spec §15,
-     * M10). Frozen while it is not Black's turn; the live remaining while Black is to move is
-     * {@code blackTimeMs - (now - turnStartedAt)}. {@code null} for vs-AI games (no clock).
+     * Black's time in milliseconds at the start of the turn. While Black is moving, subtract the
+     * elapsed time since {@code turnStartedAt}. Null for untimed games.
      */
     @Column(name = "black_time_ms")
     private Long blackTimeMs;
 
-    /** White's remaining time bank in milliseconds (see {@link #blackTimeMs}). {@code null} for vs-AI. */
+    /** White's time in milliseconds, with the same semantics as {@link #blackTimeMs}. */
     @Column(name = "white_time_ms")
     private Long whiteTimeMs;
 
     /**
-     * When the current side-to-move's clock started ticking (spec §15, M10), set at PvP creation and
-     * reset by every applied move. {@code null} for vs-AI games (which are never on a clock).
+     * Start of the current turn in a timed game. Each move restarts the clock for the other side.
      */
     @Column(name = "turn_started_at")
     private Instant turnStartedAt;

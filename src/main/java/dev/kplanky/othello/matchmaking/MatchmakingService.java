@@ -10,21 +10,13 @@ import java.util.UUID;
 import org.springframework.stereotype.Service;
 
 /**
- * The PvP matchmaking queue (spec §9/§15, M9.1). A simple in-memory FIFO: the first two distinct
- * players to join are paired into a {@code HUMAN_VS_HUMAN} game and both receive a {@code MATCH_FOUND}
- * push on their personal queue.
- *
- * <p><b>Known limitation (accepted for v1):</b> the queue lives in this instance's heap and the STOMP
- * broker is the in-memory simple broker, so both assume a <b>single app instance</b>. Multi-instance
- * matchmaking would need a shared queue + a shared broker (Redis/RabbitMQ).
- *
- * <p>Rating-banded matching (pair within ±N Elo) is a possible small upgrade (spec §15); v1 is plain
- * FIFO.
+ * Pairs distinct players in arrival order and sends each a {@code MATCH_FOUND} notification. The
+ * queue and STOMP broker both live in memory, so matchmaking assumes one server instance.
  */
 @Service
 public class MatchmakingService {
 
-    /** FIFO order + dedupe; all access is guarded by {@link #lock}. */
+    /** Preserve arrival order and reject duplicate entries under {@link #lock}. */
     private final Set<UUID> queue = new LinkedHashSet<>();
 
     private final Object lock = new Object();
@@ -38,10 +30,8 @@ public class MatchmakingService {
     }
 
     /**
-     * Adds {@code userId} to the queue, pairing them with the longest-waiting other player if one is
-     * present. Idempotent: a caller already queued stays queued (so a double-join can never self-pair).
-     * The game creation and the two {@code MATCH_FOUND} pushes happen <em>outside</em> the lock, so the
-     * monitor is never held across a DB write.
+     * Rejoining preserves the player's place in line. Release the queue lock before creating the
+     * game or notifying either player so database and broker calls cannot block other joins.
      */
     public MatchmakingStatusResponse join(UUID userId) {
         UUID opponent;
@@ -54,12 +44,10 @@ public class MatchmakingService {
                 queue.add(userId);
                 return MatchmakingStatusResponse.queued();
             }
-            // Paired: the opponent has been removed from the queue and this user was never added.
         }
 
         UUID gameId = gameService.createPvpGame(opponent, userId);
-        // Each player gets a view oriented to them (their own legal moves); the game is committed by
-        // createPvpGame (separate transaction) before these reads/pushes run.
+        // Each player needs their own legal moves from the committed game.
         events.matchFound(opponent, gameService.getGameState(gameId, opponent));
         events.matchFound(userId, gameService.getGameState(gameId, userId));
         return MatchmakingStatusResponse.matched(gameId);
@@ -72,11 +60,7 @@ public class MatchmakingService {
         }
     }
 
-    /**
-     * Empties the queue. Package-private, for test isolation only: the queue is a process-lifetime
-     * singleton, so tests sharing one Spring context must reset it between cases (production never
-     * clears it, players leave individually via {@link #leave}).
-     */
+    /** Reset the shared queue between tests that reuse the Spring context. */
     void clear() {
         synchronized (lock) {
             queue.clear();

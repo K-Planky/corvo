@@ -10,13 +10,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * The {@code GameRules<S,M>} + {@code Evaluator<S>} search seam (spec §6/§7, M1.7). These tests wire
- * the game-agnostic {@link GreedySearch} to the concrete Othello rules against <em>stub</em>
- * evaluators, proving the seam compiles and is parameterized by both collaborators, and that the
- * evaluator (not a hardcoded heuristic) actually drives move selection. The real Othello evaluator
- * and the negamax ladder arrive in Milestone 6.
- */
+/** Changing only the evaluator should change which legal move {@link GreedySearch} prefers. */
 class SearchSeamTest {
 
     private final OthelloRules rules = new OthelloRules();
@@ -35,7 +29,6 @@ class SearchSeamTest {
 
     @Test
     void seamCompilesAndReturnsALegalMoveAgainstAStubEvaluator() {
-        // The core Done-when: a Search parameterized by GameRules + an arbitrary stub Evaluator.
         Evaluator<OthelloState> constantStub = (state, perspective) -> 0;
         Search<OthelloState, OthelloMove> search = new GreedySearch<>(rules, constantStub);
 
@@ -58,7 +51,7 @@ class SearchSeamTest {
         Search<OthelloState, OthelloMove> maximize = new GreedySearch<>(rules, DISC_PARITY);
         assertThat(maximize.bestMove(state).square()).isEqualTo(0);
 
-        // Negating the evaluator flips the preference to f1, proof the evaluator drives the choice.
+        // Negating the evaluator reverses the preference.
         Evaluator<OthelloState> negated = (s, p) -> -DISC_PARITY.evaluate(s, p);
         Search<OthelloState, OthelloMove> minimize = new GreedySearch<>(rules, negated);
         assertThat(minimize.bestMove(state).square()).isEqualTo(5);
@@ -66,8 +59,7 @@ class SearchSeamTest {
 
     @Test
     void bestMoveRejectsAPositionWithNoLegalMove() {
-        // a1,b1 Black, no White discs → Black has nothing to bracket. The forced pass is the
-        // caller's responsibility, so the search refuses rather than inventing a pass move.
+        // With no White discs to bracket, Black must pass. The caller handles passes.
         OthelloState noMoves = new OthelloState(bit(0) | bit(1), 0L, Player.BLACK, 0);
         assertThat(rules.getLegalMoves(noMoves)).isEmpty();
 

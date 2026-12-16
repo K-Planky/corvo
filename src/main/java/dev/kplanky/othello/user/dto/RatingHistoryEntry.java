@@ -4,7 +4,7 @@ import dev.kplanky.othello.domain.RatingHistory;
 import java.time.Instant;
 import java.util.UUID;
 
-/** One point on a user's rating timeline (spec §8/§9): the before/after ratings and the game it came from. */
+/** A rating change and the game that produced it. */
 public record RatingHistoryEntry(
         UUID gameId, int oldRating, int newRating, int delta, Instant createdAt) {
 

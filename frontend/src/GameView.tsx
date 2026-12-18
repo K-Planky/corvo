@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Board from './Board';
 import { ApiError, getGame, getUserStats, submitMove } from './api';
 import { subscribeToGame, type GameEvent } from './ws';
-import { isOver, viewerSide, type GameState, type Player, type User } from './types';
+import { isOver, modeLabels, viewerSide, type GameState, type Player, type User } from './types';
 
 // A fast reply can arrive before React paints our move. Leave time for the 450 ms disc flip and a
 // brief pause before showing the next position.
@@ -140,6 +140,7 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
     const sub = subscribeToGame(
       initial.id,
       (event: GameEvent) => {
+        if (event.state.id !== initial.id) return;
         // Presence changes only affect the notice. Their snapshots can be stale.
         if (event.type === 'OPPONENT_DISCONNECTED') {
           setOppOffline(true);
@@ -215,6 +216,7 @@ export default function GameView({ initial, user, onExit }: GameViewProps) {
           </button>
         )}
         <span className="game-meta">
+          {game.pvpMode && `${modeLabels[game.pvpMode]} · `}
           You play {sideLabel(you)} ·{' '}
           {pvp ? `vs ${opponentName ?? 'Opponent'}` : `${game.botDifficulty} bot`}
         </span>

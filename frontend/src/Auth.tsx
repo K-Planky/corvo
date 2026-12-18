@@ -4,9 +4,10 @@ import type { User } from './types';
 
 interface AuthProps {
   onAuthenticated: (user: User) => void;
+  onCancel: () => void;
 }
 
-export default function Auth({ onAuthenticated }: AuthProps) {
+export default function Auth({ onAuthenticated, onCancel }: AuthProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -81,7 +82,7 @@ export default function Auth({ onAuthenticated }: AuthProps) {
           </label>
         )}
 
-        {error && <p className="error">{error}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Please wait…' : registering ? 'Create account' : 'Sign in'}
@@ -93,6 +94,7 @@ export default function Auth({ onAuthenticated }: AuthProps) {
         <button
           type="button"
           className="link"
+          disabled={busy}
           onClick={() => {
             setMode(registering ? 'login' : 'register');
             setError(null);
@@ -102,6 +104,9 @@ export default function Auth({ onAuthenticated }: AuthProps) {
           {registering ? 'Sign in' : 'Create one'}
         </button>
       </p>
+      <button type="button" className="link back-link" disabled={busy} onClick={onCancel}>
+        ← Back to lobby
+      </button>
     </section>
   );
 }

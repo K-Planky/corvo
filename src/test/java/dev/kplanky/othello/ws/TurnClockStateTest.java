@@ -8,7 +8,7 @@ import dev.kplanky.othello.TestcontainersConfiguration;
 import dev.kplanky.othello.domain.BotDifficulty;
 import dev.kplanky.othello.domain.BotSide;
 import dev.kplanky.othello.domain.Game;
-import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.engine.GameRules;
 import dev.kplanky.othello.engine.othello.OthelloMove;
 import dev.kplanky.othello.engine.othello.OthelloState;
@@ -141,8 +141,7 @@ class TurnClockStateTest {
     private UUID newClockedPvpGame(
             UUID blackId, UUID whiteId, long blackMs, long whiteMs, Instant turnStartedAt) {
         OthelloState state = OthelloState.initial();
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(blackId);
         game.setWhitePlayerId(whiteId);
         game.setBoardBlack(state.black());

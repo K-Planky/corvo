@@ -1,5 +1,6 @@
 package dev.kplanky.othello.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -12,6 +13,7 @@ import dev.kplanky.othello.repository.GameRepository;
 import dev.kplanky.othello.repository.MoveRepository;
 import dev.kplanky.othello.repository.RatingHistoryRepository;
 import dev.kplanky.othello.repository.UserRepository;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,7 +64,41 @@ class AuthLoginAndJwtTest {
                         .content("{\"username\":\"dave\",\"password\":\"correcthorse\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.guest").value(false))
                 .andExpect(jsonPath("$.user.username").value("dave"));
+    }
+
+    @Test
+    void guestCanRestoreTheirOwnSessionAndPlayWithoutCredentials() throws Exception {
+        String body = mockMvc.perform(post("/api/auth/guest"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").isNotEmpty())
+                .andExpect(jsonPath("$.user.guest").value(true))
+                .andExpect(jsonPath("$.user.eloRating").isEmpty())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode auth = objectMapper.readTree(body);
+        String id = auth.at("/user/id").asText();
+        String bearer = "Bearer " + auth.get("token").asText();
+
+        assertThat(users.findById(UUID.fromString(id)).orElseThrow().getPasswordHash()).isNull();
+        mockMvc.perform(get("/api/auth/me").header(HttpHeaders.AUTHORIZATION, bearer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.guest").value(true))
+                .andExpect(jsonPath("$.username").value("Guest"));
+        mockMvc.perform(post("/api/games").header(HttpHeaders.AUTHORIZATION, bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"difficulty\":\"EASY\",\"botSide\":\"WHITE\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.blackPlayerId").value(id))
+                .andExpect(jsonPath("$.pvpMode").isEmpty());
+
+        // A guest display name does not occupy a login name or reserve it for future use.
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"Guest\",\"password\":\"correcthorse\"}"))
+                .andExpect(status().isUnauthorized());
+        register("Guest", "correcthorse");
     }
 
     @Test

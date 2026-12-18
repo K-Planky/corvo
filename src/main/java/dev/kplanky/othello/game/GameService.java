@@ -1,13 +1,14 @@
 package dev.kplanky.othello.game;
 
+import dev.kplanky.othello.config.BotProperties;
+import dev.kplanky.othello.config.PvpClockProperties;
 import dev.kplanky.othello.domain.BotDifficulty;
 import dev.kplanky.othello.domain.BotSide;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
 import dev.kplanky.othello.domain.Move;
 import dev.kplanky.othello.domain.OpponentType;
-import dev.kplanky.othello.config.BotProperties;
-import dev.kplanky.othello.config.PvpClockProperties;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.domain.RatingHistory;
 import dev.kplanky.othello.domain.User;
 import dev.kplanky.othello.engine.GameRules;
@@ -112,9 +113,8 @@ public class GameService {
 
     /** Creates a timed game for a matched pair and returns the ID shared by both players. */
     @Transactional
-    public UUID createPvpGame(UUID playerA, UUID playerB) {
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+    public UUID createPvpGame(UUID playerA, UUID playerB, PvpMode mode) {
+        Game game = Game.multiplayer(mode);
         // Random side assignment for fairness (Black moves first).
         boolean aIsBlack = ThreadLocalRandom.current().nextBoolean();
         game.setBlackPlayerId(aIsBlack ? playerA : playerB);
@@ -187,7 +187,7 @@ public class GameService {
 
     /**
      * Recheck the active player's clock in a transaction for this game. If it has expired, award
-     * the opponent a rated win and return the final state for broadcast. A concurrent move can
+     * the opponent a win and return the final state for broadcast. A concurrent move can
      * invalidate the version and roll back the forfeit.
      */
     @Transactional
@@ -401,7 +401,7 @@ public class GameService {
     }
 
     /**
-     * Records the outcome for both played finishes and forfeits. Only PvP results count toward
+     * Records the outcome for both played finishes and forfeits. Only Ranked results count toward
      * player statistics and Elo.
      */
     private void resolveOutcome(Game game, Optional<Player> winner) {
@@ -409,15 +409,20 @@ public class GameService {
         // A bot win and a draw both leave winnerId null.
         game.setWinnerId(winner.map(side -> playerId(game, side)).orElse(null));
 
-        if (game.getOpponentType() != OpponentType.HUMAN_VS_HUMAN) {
+        if (game.getPvpMode() != PvpMode.RANKED) {
             return;
         }
 
         // Read both ratings before updating either player so the order cannot affect the result.
-        int blackOpponentRating = opponentRatingFor(game, Player.BLACK);
-        int whiteOpponentRating = opponentRatingFor(game, Player.WHITE);
-        recordResult(game, Player.BLACK, winner, blackOpponentRating);
-        recordResult(game, Player.WHITE, winner, whiteOpponentRating);
+        User black = users.findById(game.getBlackPlayerId()).orElseThrow();
+        User white = users.findById(game.getWhitePlayerId()).orElseThrow();
+        if (black.isGuest() || white.isGuest()) {
+            return;
+        }
+        int blackRating = black.getEloRating();
+        int whiteRating = white.getEloRating();
+        recordResult(game, black, whiteRating);
+        recordResult(game, white, blackRating);
     }
 
     /** A timeout or expired grace period awards the opponent a win regardless of disc count. */
@@ -426,17 +431,12 @@ public class GameService {
     }
 
     /** Update totals and Elo using the opponent's rating before either result was applied. */
-    private void recordResult(Game game, Player side, Optional<Player> winner, int opponentRating) {
-        UUID userId = playerId(game, side);
-        if (userId == null) {
-            return; // bot side, no User row to update
-        }
-        User user = users.findById(userId).orElseThrow();
+    private void recordResult(Game game, User user, int opponentRating) {
         double score;
-        if (winner.isEmpty()) {
+        if (game.getStatus() == GameStatus.DRAW) {
             user.recordDraw();
             score = Elo.DRAW;
-        } else if (winner.get() == side) {
+        } else if (user.getId().equals(game.getWinnerId())) {
             user.recordWin();
             score = Elo.WIN;
         } else {
@@ -452,15 +452,6 @@ public class GameService {
         int newRating = Elo.updatedRating(oldRating, opponentRating, score);
         user.setEloRating(newRating);
         ratings.save(new RatingHistory(user.getId(), game.getId(), oldRating, newRating));
-    }
-
-    /** PvP opponents have user accounts. The fallback reads the fixed rating on a bot game. */
-    private int opponentRatingFor(Game game, Player side) {
-        UUID opponentId = playerId(game, side.opponent());
-        if (opponentId != null) {
-            return users.findById(opponentId).orElseThrow().getEloRating();
-        }
-        return game.getBotRating();
     }
 
     private static GameStatus wonStatus(Player winner) {

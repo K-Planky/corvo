@@ -11,6 +11,7 @@ import dev.kplanky.othello.domain.BotDifficulty;
 import dev.kplanky.othello.domain.BotSide;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.domain.User;
 import dev.kplanky.othello.engine.GameRules;
 import dev.kplanky.othello.engine.othello.OthelloMove;
@@ -139,7 +140,7 @@ class UserStatsTest {
 
     /** Creates a rated PvP game between the two humans and plays it to a terminal via the pipeline. */
     private void playPvpToTerminal() {
-        playToTerminal(gameService.createPvpGame(humanId, opponentId));
+        playToTerminal(gameService.createPvpGame(humanId, opponentId, PvpMode.RANKED));
     }
 
     /** Creates an unrated vs-AI game (human Black) and plays it to a terminal. */

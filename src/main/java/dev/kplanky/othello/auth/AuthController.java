@@ -25,6 +25,12 @@ public class AuthController {
         this.authService = authService;
     }
 
+    @PostMapping("/guest")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AuthResponse guest() {
+        return authService.guest();
+    }
+
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public AuthResponse register(@Valid @RequestBody RegisterRequest request) {
@@ -36,7 +42,7 @@ public class AuthController {
         return authService.login(request);
     }
 
-    /** The signed-in user behind the bearer token, used to rehydrate a session and re-read Elo. */
+    /** Restore the guest or account session and its current rating, if any. */
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal JwtPrincipal principal) {
         return authService.me(principal.userId());

@@ -19,28 +19,35 @@ import { deleteGame, getGame, joinQueue, leaveQueue, listGames } from './api';
 
 // Control when the subscription is ready and when a match arrives.
 let pushEvent: (event: GameEvent) => void = () => {};
-let ready: () => void = () => {};
+let ready: (reconnecting?: boolean) => void = () => {};
 const closeSub = vi.fn();
 vi.mock('./ws', () => ({
   subscribeToNotifications: vi.fn(
-    (onEvent: (event: GameEvent) => void, onReady?: () => void) => {
+    (onEvent: (event: GameEvent) => void, onReady: (reconnecting: boolean) => void) => {
       pushEvent = onEvent;
-      ready = onReady ?? (() => {});
+      ready = (reconnecting = false) => onReady(reconnecting);
       return { close: closeSub };
     },
   ),
 }));
 
-const USER: User = { id: 'u1', username: 'alice', eloRating: 1000 };
+const USER: User = { id: 'u1', username: 'alice', guest: false, eloRating: 1000 };
+
+function renderLobby(onOpenGame = vi.fn()) {
+  return render(
+    <Lobby user={USER} onSession={vi.fn()} onOpenGame={onOpenGame} onLogout={vi.fn()} />,
+  );
+}
 
 function makeGame(id: string): GameState {
   return {
     id,
     opponentType: 'HUMAN_VS_HUMAN',
+    pvpMode: 'QUICK_PLAY',
     blackPlayerId: 'u1',
     whitePlayerId: 'u2',
-    botSide: 'WHITE',
-    botDifficulty: 'EASY',
+    botSide: null,
+    botDifficulty: null,
     cells: '.'.repeat(64),
     currentTurn: 'BLACK',
     status: 'IN_PROGRESS',
@@ -49,11 +56,22 @@ function makeGame(id: string): GameState {
     blackDiscs: 2,
     whiteDiscs: 2,
     legalMoves: [],
+    blackTimeRemainingMs: 300000,
+    whiteTimeRemainingMs: 300000,
   };
 }
 
 function makeAiGame(id: string): GameState {
-  return { ...makeGame(id), opponentType: 'HUMAN_VS_AI', whitePlayerId: null };
+  return {
+    ...makeGame(id),
+    opponentType: 'HUMAN_VS_AI',
+    pvpMode: null,
+    botSide: 'WHITE',
+    botDifficulty: 'EASY',
+    whitePlayerId: null,
+    blackTimeRemainingMs: null,
+    whiteTimeRemainingMs: null,
+  };
 }
 
 beforeEach(() => {
@@ -67,23 +85,71 @@ beforeEach(() => {
 describe('Lobby matchmaking', () => {
   it('subscribes then joins the queue and shows a waiting state', async () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
-    render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    renderLobby();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     expect(screen.getByText(/waiting for an opponent/i)).toBeInTheDocument();
 
     await act(async () => {
       ready();
     });
     expect(joinQueue).toHaveBeenCalledTimes(1);
+    expect(joinQueue).toHaveBeenCalledWith('QUICK_PLAY');
+  });
+
+  it('starts Ranked directly for an account and ignores Quick Play notifications', async () => {
+    vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
+    const onOpenGame = vi.fn();
+    renderLobby(onOpenGame);
+    await userEvent.click(screen.getByRole('button', { name: 'Ranked' }));
+    await act(async () => ready());
+    expect(joinQueue).toHaveBeenCalledWith('RANKED');
+    expect(screen.getByRole('status')).toHaveTextContent('Ranked');
+    expect(screen.getByRole('button', { name: 'Start game' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled();
+
+    act(() => pushEvent({ type: 'MATCH_FOUND', state: makeGame('unrelated') }));
+    expect(onOpenGame).not.toHaveBeenCalled();
+    const ranked: GameState = { ...makeGame('ranked'), pvpMode: 'RANKED' };
+    act(() => pushEvent({ type: 'MATCH_FOUND', state: ranked }));
+    expect(onOpenGame).toHaveBeenCalledWith(ranked);
+  });
+
+  it('ignores a cancelled subscription becoming ready during a new search', async () => {
+    vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
+    renderLobby();
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
+    const staleReady = ready;
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ranked' }));
+    await act(async () => staleReady());
+    expect(joinQueue).not.toHaveBeenCalled();
+    await act(async () => ready());
+    expect(joinQueue).toHaveBeenCalledExactlyOnceWith('RANKED');
+  });
+
+  it('rejoins on reconnect unless a match was already made while offline', async () => {
+    vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
+    const onOpenGame = vi.fn();
+    renderLobby(onOpenGame);
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
+    await act(async () => ready());
+    await act(async () => ready(true));
+    expect(joinQueue).toHaveBeenCalledTimes(2);
+    expect(joinQueue).toHaveBeenLastCalledWith('QUICK_PLAY');
+    const matched = makeGame('missed');
+    vi.mocked(listGames).mockResolvedValue([matched]);
+    await act(async () => ready(true));
+    expect(joinQueue).toHaveBeenCalledTimes(2);
+    expect(onOpenGame).toHaveBeenCalledWith(matched);
   });
 
   it('opens the game from a MATCH_FOUND push after being QUEUED', async () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
     const onOpenGame = vi.fn();
-    render(<Lobby user={USER} onOpenGame={onOpenGame} onLogout={vi.fn()} />);
+    renderLobby(onOpenGame);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready();
     });
@@ -99,9 +165,9 @@ describe('Lobby matchmaking', () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'MATCHED', gameId: 'g-sync' });
     vi.mocked(getGame).mockResolvedValue(matched);
     const onOpenGame = vi.fn();
-    render(<Lobby user={USER} onOpenGame={onOpenGame} onLogout={vi.fn()} />);
+    renderLobby(onOpenGame);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready();
     });
@@ -118,9 +184,9 @@ describe('Lobby matchmaking', () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'MATCHED', gameId: 'g-fetchfail' });
     vi.mocked(getGame).mockRejectedValue(new Error('boom'));
     const onOpenGame = vi.fn();
-    render(<Lobby user={USER} onOpenGame={onOpenGame} onLogout={vi.fn()} />);
+    renderLobby(onOpenGame);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready();
     });
@@ -140,9 +206,9 @@ describe('Lobby matchmaking', () => {
     );
     vi.mocked(getGame).mockResolvedValue(makeGame('g-late'));
     const onOpenGame = vi.fn();
-    render(<Lobby user={USER} onOpenGame={onOpenGame} onLogout={vi.fn()} />);
+    renderLobby(onOpenGame);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready(); // join POST is now in flight (pending).
     });
@@ -158,23 +224,23 @@ describe('Lobby matchmaking', () => {
 
   it('leaves the queue when the user cancels', async () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
-    render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    renderLobby();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready();
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(leaveQueue).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('button', { name: 'Find match' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Quick Play' })).toBeInTheDocument();
   });
 
   it('leaves the queue when the screen unmounts while waiting', async () => {
     vi.mocked(joinQueue).mockResolvedValue({ status: 'QUEUED', gameId: null });
-    const { unmount } = render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    const { unmount } = renderLobby();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Find match' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Quick Play' }));
     await act(async () => {
       ready();
     });
@@ -189,7 +255,7 @@ describe('Lobby Resume, delete', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(listGames).mockResolvedValue([makeAiGame('g1')]);
     vi.mocked(deleteGame).mockResolvedValue(undefined);
-    render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    renderLobby();
 
     const del = await screen.findByRole('button', { name: /delete match/i });
     await userEvent.click(del);
@@ -205,7 +271,7 @@ describe('Lobby Resume, delete', () => {
   it('does nothing when the user cancels the confirmation', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     vi.mocked(listGames).mockResolvedValue([makeAiGame('g1')]);
-    render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    renderLobby();
 
     const del = await screen.findByRole('button', { name: /delete match/i });
     await userEvent.click(del);
@@ -217,9 +283,9 @@ describe('Lobby Resume, delete', () => {
 
   it('offers no delete control for a multiplayer game', async () => {
     vi.mocked(listGames).mockResolvedValue([makeGame('pvp1')]); // HUMAN_VS_HUMAN
-    render(<Lobby user={USER} onOpenGame={vi.fn()} onLogout={vi.fn()} />);
+    renderLobby();
 
-    await screen.findByText(/vs opponent/i);
+    await screen.findByText(/Quick Play · move/i);
     expect(screen.queryByRole('button', { name: /delete match/i })).not.toBeInTheDocument();
   });
 });

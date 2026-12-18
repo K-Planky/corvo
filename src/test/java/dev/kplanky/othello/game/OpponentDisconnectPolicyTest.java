@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.kplanky.othello.TestcontainersConfiguration;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
-import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.engine.othello.OthelloState;
 import dev.kplanky.othello.rating.Elo;
 import dev.kplanky.othello.repository.GameRepository;
@@ -148,8 +148,7 @@ class OpponentDisconnectPolicyTest {
     /** Persists a HUMAN_VS_HUMAN game (Black to move, initial board) with Alice=Black, Bob=White. */
     private UUID newPvpGame(UUID blackId, UUID whiteId) {
         OthelloState state = OthelloState.initial();
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(blackId);
         game.setWhitePlayerId(whiteId);
         game.setBoardBlack(state.black());

@@ -1,6 +1,7 @@
 package dev.kplanky.othello.ws;
 
 import dev.kplanky.othello.game.DisconnectPolicyService;
+import dev.kplanky.othello.matchmaking.MatchmakingService;
 import java.security.Principal;
 import java.util.UUID;
 import org.springframework.context.event.EventListener;
@@ -18,10 +19,13 @@ public class PresenceEventListener {
 
     private final PresenceRegistry presence;
     private final DisconnectPolicyService policy;
+    private final MatchmakingService matchmaking;
 
-    public PresenceEventListener(PresenceRegistry presence, DisconnectPolicyService policy) {
+    public PresenceEventListener(
+            PresenceRegistry presence, DisconnectPolicyService policy, MatchmakingService matchmaking) {
         this.presence = presence;
         this.policy = policy;
+        this.matchmaking = matchmaking;
     }
 
     @EventListener
@@ -38,6 +42,8 @@ public class PresenceEventListener {
         UUID userId = userId(event.getUser());
         String sessionId = event.getSessionId();
         if (userId != null && sessionId != null && presence.disconnect(userId, sessionId)) {
+            // Closing a tab can bypass the lobby's HTTP cancellation.
+            matchmaking.leave(userId);
             policy.onUserOffline(userId);
         }
     }

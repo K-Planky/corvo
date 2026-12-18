@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Issues a signed token on registration or login and reloads the current user from the database.
+ * Issues signed tokens for guests and accounts and reloads the current player from the database.
  */
 @Service
 public class AuthService {
@@ -33,6 +33,11 @@ public class AuthService {
     }
 
     @Transactional
+    public AuthResponse guest() {
+        return session(users.save(User.guest()));
+    }
+
+    @Transactional
     public AuthResponse register(RegisterRequest request) {
         // The unique index also covers concurrent registrations that pass this check.
         if (users.existsByUsername(request.username())) {
@@ -47,7 +52,7 @@ public class AuthService {
             throw new DuplicateRegistrationException("username already registered");
         }
 
-        return new AuthResponse(jwtService.issueToken(user), UserResponse.from(user));
+        return session(user);
     }
 
     /**
@@ -63,6 +68,10 @@ public class AuthService {
         if (user == null || !matches) {
             throw new InvalidCredentialsException();
         }
+        return session(user);
+    }
+
+    private AuthResponse session(User user) {
         return new AuthResponse(jwtService.issueToken(user), UserResponse.from(user));
     }
 

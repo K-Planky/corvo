@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.kplanky.othello.TestcontainersConfiguration;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
-import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.domain.User;
 import dev.kplanky.othello.engine.GameRules;
 import dev.kplanky.othello.engine.Player;
@@ -177,8 +177,7 @@ class PvpMoveLoopTest {
 
     /** Persists a HUMAN_VS_HUMAN game with a known Black/White seating and starting position. */
     private UUID newPvpGame(UUID blackId, UUID whiteId, OthelloState state) {
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(blackId);
         game.setWhitePlayerId(whiteId);
         game.setBoardBlack(state.black());

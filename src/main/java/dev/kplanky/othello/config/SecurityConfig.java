@@ -39,14 +39,14 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                         .permitAll()
                         // Keep /api/auth/me protected.
-                        .requestMatchers("/health", "/api/auth/register", "/api/auth/login")
+                        .requestMatchers("/health", "/api/auth/guest", "/api/auth/register", "/api/auth/login")
                         .permitAll()
                         // Authenticate the JWT on STOMP CONNECT after the HTTP upgrade.
                         .requestMatchers("/ws/**")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/leaderboard", "/api/users/*/stats")
                         .permitAll()
-                        // The sign-in page must load before authentication.
+                        // The lobby is available before the first game or sign-in.
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**",
                                 "/*.svg", "/*.png", "/*.ico", "/*.webmanifest")
                         .permitAll()

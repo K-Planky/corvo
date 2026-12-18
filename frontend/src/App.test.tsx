@@ -11,20 +11,20 @@ vi.mock('./api', () => ({
   getGame: vi.fn(),
   logout: vi.fn(),
 }));
-import { getGame, listGames, me } from './api';
+import { getGame, getToken, listGames, logout, me } from './api';
 
-vi.mock('./Auth', () => ({ default: () => <div>AUTH</div> }));
 vi.mock('./Lobby', () => ({ default: () => <div>LOBBY</div> }));
 vi.mock('./GameView', () => ({
   default: ({ initial }: { initial: GameState }) => <div>GAMEVIEW:{initial.id}</div>,
 }));
 
-const USER: User = { id: 'me', username: 'me', eloRating: 1000 };
+const USER: User = { id: 'me', username: 'me', guest: false, eloRating: 1000 };
 
 function game(id: string, opponentType: GameState['opponentType']): GameState {
   return {
     id,
     opponentType,
+    pvpMode: opponentType === 'HUMAN_VS_HUMAN' ? 'RANKED' : null,
     blackPlayerId: 'me',
     whitePlayerId: opponentType === 'HUMAN_VS_HUMAN' ? 'opp' : null,
     botSide: opponentType === 'HUMAN_VS_AI' ? 'WHITE' : null,
@@ -43,6 +43,8 @@ function game(id: string, opponentType: GameState['opponentType']): GameState {
 }
 
 beforeEach(() => {
+  vi.mocked(getToken).mockReset().mockReturnValue('tok');
+  vi.mocked(logout).mockClear();
   vi.mocked(me).mockReset().mockResolvedValue(USER);
   vi.mocked(listGames).mockReset();
   vi.mocked(getGame).mockReset();
@@ -50,6 +52,31 @@ beforeEach(() => {
 });
 
 describe('App boot routing', () => {
+  it('opens the lobby immediately on a first visit without requesting a session', () => {
+    vi.mocked(getToken).mockReturnValue(null);
+    render(<App />);
+    expect(screen.getByText('LOBBY')).toBeInTheDocument();
+    expect(me).not.toHaveBeenCalled();
+    expect(listGames).not.toHaveBeenCalled();
+  });
+
+  it('returns an expired session to the guest lobby', async () => {
+    vi.mocked(me).mockRejectedValue(new Error('expired'));
+    render(<App />);
+    expect(await screen.findByText('LOBBY')).toBeInTheDocument();
+    expect(logout).toHaveBeenCalledOnce();
+    expect(listGames).not.toHaveBeenCalled();
+  });
+
+  it('restores a guest in Quick Play after refresh', async () => {
+    vi.mocked(me).mockResolvedValue({ ...USER, username: 'Guest', guest: true, eloRating: null });
+    const gameInProgress: GameState = { ...game('quick', 'HUMAN_VS_HUMAN'), pvpMode: 'QUICK_PLAY' };
+    vi.mocked(listGames).mockResolvedValue([gameInProgress]);
+    vi.mocked(getGame).mockResolvedValue(gameInProgress);
+    render(<App />);
+    expect(await screen.findByText('GAMEVIEW:quick')).toBeInTheDocument();
+  });
+
   it('force-restores a live PvP match on refresh even without a marker (it is inescapable)', async () => {
     const pvp = game('p1', 'HUMAN_VS_HUMAN');
     vi.mocked(listGames).mockResolvedValue([pvp]);

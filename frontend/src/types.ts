@@ -3,6 +3,12 @@
 export type Player = 'BLACK' | 'WHITE';
 export type BotSide = 'BLACK' | 'WHITE';
 export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
+export type PvpMode = 'QUICK_PLAY' | 'RANKED';
+
+export const modeLabels: Record<PvpMode, string> = {
+  QUICK_PLAY: 'Quick Play',
+  RANKED: 'Ranked',
+};
 
 export type GameStatus =
   | 'IN_PROGRESS'
@@ -14,7 +20,8 @@ export type GameStatus =
 export interface User {
   id: string;
   username: string;
-  eloRating: number;
+  guest: boolean;
+  eloRating: number | null;
 }
 
 export interface AuthResponse {
@@ -31,6 +38,7 @@ export interface MatchmakingStatus {
 export interface GameState {
   id: string;
   opponentType: string;
+  pvpMode: PvpMode | null;
   blackPlayerId: string | null;
   whitePlayerId: string | null;
   // Null for a human-vs-human game (no bot); set only for HUMAN_VS_AI.
@@ -62,7 +70,7 @@ export interface RatingHistoryPoint {
 export interface UserStats {
   id: string;
   username: string;
-  eloRating: number;
+  eloRating: number | null;
   gamesPlayed: number;
   wins: number;
   losses: number;

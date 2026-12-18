@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.kplanky.othello.TestcontainersConfiguration;
 import dev.kplanky.othello.domain.Game;
-import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.domain.User;
 import dev.kplanky.othello.engine.GameRules;
 import dev.kplanky.othello.engine.othello.OthelloMove;
@@ -79,8 +79,7 @@ class PvpConcurrentMoveTest {
         blackId = users.save(new User("black", "hash")).getId();
         UUID whiteId = users.save(new User("white", "hash")).getId();
 
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(blackId);
         game.setWhitePlayerId(whiteId);
         mapper.writeState(game, OthelloState.initial()); // Black to move, opening position

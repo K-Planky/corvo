@@ -13,6 +13,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByUsername(String username);
 
+    boolean existsByIdAndUsernameIsNotNull(UUID id);
+
     /**
      * Rank all players with recorded results before taking the top 100. With ratings in descending
      * order, {@code PERCENT_RANK()} assigns zero to the leaders. Invert that value so the top
@@ -26,7 +28,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
                            RANK()         OVER (ORDER BY elo_rating DESC)             AS rank,
                            (1 - PERCENT_RANK() OVER (ORDER BY elo_rating DESC)) * 100 AS percentile
                     FROM users
-                    WHERE games_played > 0
+                    WHERE username IS NOT NULL AND games_played > 0
                     ORDER BY elo_rating DESC
                     LIMIT 100
                     """,

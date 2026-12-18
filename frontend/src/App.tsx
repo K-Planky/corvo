@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import Auth from './Auth';
 import Lobby from './Lobby';
 import GameView from './GameView';
 import { getGame, getToken, listGames, logout, me } from './api';
@@ -12,7 +11,7 @@ const ACTIVE_GAME_KEY = 'othello.activeGame';
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [game, setGame] = useState<GameState | null>(null);
-  // Wait for the stored token check before showing the sign-in screen.
+  // New visitors can browse the lobby without creating a session.
   const [booting, setBooting] = useState(getToken() !== null);
 
   function openGame(g: GameState): void {
@@ -62,15 +61,7 @@ export default function App() {
     return <main className="app" />;
   }
 
-  if (!user || !getToken()) {
-    return (
-      <main className="app">
-        <Auth onAuthenticated={setUser} />
-      </main>
-    );
-  }
-
-  if (game) {
+  if (game && user) {
     return (
       <main className="app">
         <GameView
@@ -79,8 +70,13 @@ export default function App() {
           user={user}
           onExit={() => {
             closeGame();
-            // A completed PvP match may have changed the player's rating.
-            me().then(setUser).catch(() => {});
+            if (game.pvpMode === 'RANKED') {
+              me()
+                .then((updated) => {
+                  setUser((current) => (current?.id === updated.id ? updated : current));
+                })
+                .catch(() => {});
+            }
           }}
         />
       </main>
@@ -91,6 +87,7 @@ export default function App() {
     <main className="app">
       <Lobby
         user={user}
+        onSession={setUser}
         onOpenGame={openGame}
         onLogout={() => {
           logout();

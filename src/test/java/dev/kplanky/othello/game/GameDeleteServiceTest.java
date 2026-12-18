@@ -8,6 +8,7 @@ import dev.kplanky.othello.domain.BotDifficulty;
 import dev.kplanky.othello.domain.BotSide;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.domain.User;
 import dev.kplanky.othello.engine.GameRules;
 import dev.kplanky.othello.engine.othello.OthelloMove;
@@ -88,7 +89,7 @@ class GameDeleteServiceTest {
 
     @Test
     void rejectsDeleteOfMultiplayerMatch() {
-        UUID gameId = gameService.createPvpGame(humanId, strangerId);
+        UUID gameId = gameService.createPvpGame(humanId, strangerId, PvpMode.RANKED);
 
         assertThatThrownBy(() -> gameService.deleteGame(gameId, humanId))
                 .isInstanceOf(GameNotDeletableException.class);

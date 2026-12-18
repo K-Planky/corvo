@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.kplanky.othello.TestcontainersConfiguration;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
-import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.engine.Player;
 import dev.kplanky.othello.engine.othello.OthelloState;
 import dev.kplanky.othello.repository.GameRepository;
@@ -84,8 +84,7 @@ class GameMoveAuthorizationTest {
     void participantMovingOutOfTurnIsConflict() throws Exception {
         // A two-human game with Black to move; White (a participant) submitting is out of turn → 409,
         // independent of whether the square would have been legal.
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(ownerId);
         game.setWhitePlayerId(opponentId);
         OthelloState initial = OthelloState.initial();
@@ -102,8 +101,7 @@ class GameMoveAuthorizationTest {
 
     @Test
     void moveOnFinishedGameIsConflict() throws Exception {
-        Game game = new Game();
-        game.setOpponentType(OpponentType.HUMAN_VS_HUMAN);
+        Game game = Game.multiplayer(PvpMode.RANKED);
         game.setBlackPlayerId(ownerId);
         game.setWhitePlayerId(opponentId);
         OthelloState initial = OthelloState.initial();

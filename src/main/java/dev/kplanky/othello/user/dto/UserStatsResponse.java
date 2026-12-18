@@ -5,11 +5,11 @@ import dev.kplanky.othello.domain.User;
 import java.util.List;
 import java.util.UUID;
 
-/** Public profile with PvP results and rating changes in chronological order. */
+/** Public profile with ranked results and rating changes in chronological order. */
 public record UserStatsResponse(
         UUID id,
         String username,
-        int eloRating,
+        Integer eloRating,
         int gamesPlayed,
         int wins,
         int losses,
@@ -20,7 +20,7 @@ public record UserStatsResponse(
         return new UserStatsResponse(
                 user.getId(),
                 user.getUsername(),
-                user.getEloRating(),
+                user.isGuest() ? null : user.getEloRating(),
                 user.getGamesPlayed(),
                 user.getWins(),
                 user.getLosses(),

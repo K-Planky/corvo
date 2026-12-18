@@ -12,9 +12,8 @@
 
 # Corvo: an Othello game server
 
-A real-time multiplayer Othello (Reversi) server. You can play a three-tier AI or a live opponent
-over the web. The server is authoritative: it owns every rule, validates every move, and the
-browser is a thin client that only renders the state the server sends back.
+A real-time multiplayer Othello (Reversi) server. Open the lobby and play a bot or a live opponent
+as a guest. Sign in for Ranked matches. The server enforces the rules and validates every move.
 
 The app is live at **[corvo.kplanky.dev](https://corvo.kplanky.dev)**. "Corvo" is the front-end
 brand, a crow that you are invited to outsmart.
@@ -23,13 +22,13 @@ brand, a crow that you are invited to outsmart.
 
 <table>
   <tr>
+    <td width="33%"><img src="assets/guest-lobby.png" alt="Guest lobby with Quick Play, Ranked and bot options" /></td>
     <td width="33%"><img src="assets/auth.png" alt="Sign-in / register screen" /></td>
-    <td width="33%"><img src="assets/lobby.png" alt="Lobby: new game, matchmaking, resume" /></td>
     <td width="33%"><img src="assets/game.png" alt="A game in progress against the AI" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>Sign in or register</sub></td>
-    <td align="center"><sub>Lobby: start a game or find a match</sub></td>
+    <td align="center"><sub>Choose a game from the lobby</sub></td>
+    <td align="center"><sub>Sign in or register for Ranked</sub></td>
     <td align="center"><sub>In play, with legal-move hints</sub></td>
   </tr>
 </table>
@@ -43,8 +42,12 @@ browser. The client asks the server what is legal and what changed.
 Play against the AI on three difficulty tiers, each written as a distinct opponent rather than the
 same engine on a timer. Games against the AI are unrated practice.
 
-Play a live opponent through matchmaking. Joining the queue pairs you with the next waiting player,
-assigns colours, and drops you both into the same game. Human-vs-human games are rated.
+Multiplayer pairs you with the next waiting player in the same mode and assigns colours at random.
+
+* **Quick Play** is open to guests and signed-in players. Results leave Elo, ranked records and the
+  leaderboard unchanged.
+* **Ranked** requires an account. Select **Sign in** at the top of the lobby to log in or register.
+  Results count toward Elo and your win, loss and draw totals.
 
 Each player in a live match has a five-minute time bank. The clock is server-authoritative: the
 mover is charged the time they actually spend, and a background sweep forfeits anyone whose bank
@@ -57,6 +60,8 @@ their record and rating over time.
 
 In-progress games persist server-side in Postgres, so a refresh drops you back onto the same board.
 The lobby lists your resumable games, and you can discard a single-player game you no longer want.
+Guest games are tied to the guest token in that browser. Signing in or registering switches to the
+account's games.
 
 ## Architecture
 
@@ -227,20 +232,22 @@ image.
 
 ## API
 
-All endpoints are under a bearer JWT unless marked public.
+Endpoints accept a guest or account bearer token unless marked public or restricted to accounts.
 
 | Method | Path | Notes |
 |---|---|---|
+| POST | `/api/auth/guest` | Public. Returns a guest token without credentials |
 | POST | `/api/auth/register` | Public. Creates an account, returns a token |
 | POST | `/api/auth/login` | Public |
-| GET | `/api/auth/me` | The current user |
+| GET | `/api/auth/me` | The current player. Guests have `guest: true` and a null rating |
 | POST | `/api/games` | Create a vs-AI game (`difficulty`, `botSide`) |
 | GET | `/api/games/{id}` | Game state, oriented for the caller |
 | GET | `/api/games/{id}/moves` | Move history |
 | POST | `/api/games/{id}/moves` | Submit a move (`position` 0-63, or `pass`) |
 | GET | `/api/games?status=` | The caller's games, optionally filtered by status |
 | DELETE | `/api/games/{id}` | Discard an own in-progress single-player game |
-| POST | `/api/matchmaking/queue` | Join the PvP queue |
+| POST | `/api/matchmaking/queue?mode=QUICK_PLAY` | Join an unrated game |
+| POST | `/api/matchmaking/queue?mode=RANKED` | Accounts only. Omitting the mode preserves the original ranked queue |
 | DELETE | `/api/matchmaking/queue` | Leave the queue |
 | GET | `/api/leaderboard` | Public |
 | GET | `/api/users/{id}/stats` | Public. Record and rating history |
@@ -248,7 +255,8 @@ All endpoints are under a bearer JWT unless marked public.
 
 Real-time updates arrive over the STOMP WebSocket at `/ws`. The JWT travels in the CONNECT frame,
 and a client can only subscribe to a game it is a participant in. Each message carries the full
-game state oriented for the recipient.
+game state oriented for the recipient. The `pvpMode` field is `QUICK_PLAY` or `RANKED` for multiplayer
+and null for bot games.
 
 | Destination | Events |
 |---|---|
@@ -268,13 +276,13 @@ another's match.
 
 ```
 src/main/java/dev/kplanky/othello/
-  auth/          registration, login, JWT filter and service
+  auth/          guest sessions, registration, login, JWT filter and service
   config/        security, async executor, typed config properties
   domain/        JPA entities (User, Game, Move, RatingHistory) and enums
   engine/        game-agnostic search ladder
     othello/     bitboards, rules, evaluator, move ordering
   game/          game orchestration, bot reply, PvP push, turn clocks, disconnect policy
-  matchmaking/   the PvP queue
+  matchmaking/   Quick Play and Ranked queues
   rating/        Elo maths
   leaderboard/   window-function leaderboard
   user/          user stats
@@ -282,7 +290,7 @@ src/main/java/dev/kplanky/othello/
   ws/            WebSocket config, STOMP auth, presence tracking
   web/           health, exception handling
 frontend/src/
-  App.tsx        the auth → lobby → game state machine
+  App.tsx        session restoration and lobby / game navigation
   Auth.tsx  Lobby.tsx  GameView.tsx  Board.tsx
   api.ts         REST client       ws.ts   STOMP client       types.ts
 ```

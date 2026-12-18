@@ -12,8 +12,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
- * A registered player's credentials, Elo and cumulative PvP results. Bot seats are recorded on
- * {@link Game}.
+ * A player identity. Only registered players have credentials and a ranked record.
  */
 @Entity
 @Table(name = "users")
@@ -23,10 +22,10 @@ public class User {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, unique = true)
+    @Column(unique = true)
     private String username;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")
     private String passwordHash;
 
     @Column(name = "elo_rating", nullable = false)
@@ -55,6 +54,15 @@ public class User {
     /** JPA requires a no-arg constructor. */
     protected User() {}
 
+    /** Guest identities have no login name or password and are accessible only by their token. */
+    public static User guest() {
+        return new User();
+    }
+
+    public boolean isGuest() {
+        return username == null;
+    }
+
     public User(String username, String passwordHash) {
         this.username = username;
         this.passwordHash = passwordHash;
@@ -65,7 +73,7 @@ public class User {
     }
 
     public String getUsername() {
-        return username;
+        return isGuest() ? "Guest" : username;
     }
 
     public void setUsername(String username) {

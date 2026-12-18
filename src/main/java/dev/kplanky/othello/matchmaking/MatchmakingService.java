@@ -1,11 +1,12 @@
 package dev.kplanky.othello.matchmaking;
 
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.game.GameEventPublisher;
 import dev.kplanky.othello.game.GameService;
 import dev.kplanky.othello.matchmaking.dto.MatchmakingStatusResponse;
-import java.util.Iterator;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import dev.kplanky.othello.repository.UserRepository;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -16,37 +17,38 @@ import org.springframework.stereotype.Service;
 @Service
 public class MatchmakingService {
 
-    /** Preserve arrival order and reject duplicate entries under {@link #lock}. */
-    private final Set<UUID> queue = new LinkedHashSet<>();
-
-    private final Object lock = new Object();
+    /** The second arrival pairs immediately, so at most one player can be waiting per mode. */
+    private final Map<PvpMode, UUID> waiting = new EnumMap<>(PvpMode.class);
 
     private final GameService gameService;
     private final GameEventPublisher events;
+    private final UserRepository users;
 
-    public MatchmakingService(GameService gameService, GameEventPublisher events) {
+    public MatchmakingService(GameService gameService, GameEventPublisher events, UserRepository users) {
         this.gameService = gameService;
         this.events = events;
+        this.users = users;
     }
 
     /**
-     * Rejoining preserves the player's place in line. Release the queue lock before creating the
-     * game or notifying either player so database and broker calls cannot block other joins.
+     * Check eligibility before touching either queue. A player can wait in only one mode, even
+     * across tabs. Keep database work and notifications outside the queue lock.
      */
-    public MatchmakingStatusResponse join(UUID userId) {
+    public MatchmakingStatusResponse join(UUID userId, PvpMode mode) {
+        if (mode == PvpMode.RANKED && !users.existsByIdAndUsernameIsNotNull(userId)) {
+            throw new RankedAccountRequiredException();
+        }
         UUID opponent;
-        synchronized (lock) {
-            if (queue.contains(userId)) {
-                return MatchmakingStatusResponse.queued(); // already waiting, no self-pair
-            }
-            opponent = pollFirst();
+        synchronized (waiting) {
+            waiting.values().remove(userId);
+            opponent = waiting.remove(mode);
             if (opponent == null) {
-                queue.add(userId);
+                waiting.put(mode, userId);
                 return MatchmakingStatusResponse.queued();
             }
         }
 
-        UUID gameId = gameService.createPvpGame(opponent, userId);
+        UUID gameId = gameService.createPvpGame(opponent, userId, mode);
         // Each player needs their own legal moves from the committed game.
         events.matchFound(opponent, gameService.getGameState(gameId, opponent));
         events.matchFound(userId, gameService.getGameState(gameId, userId));
@@ -55,26 +57,15 @@ public class MatchmakingService {
 
     /** Removes {@code userId} from the queue if present; a no-op otherwise. */
     public void leave(UUID userId) {
-        synchronized (lock) {
-            queue.remove(userId);
+        synchronized (waiting) {
+            waiting.values().remove(userId);
         }
     }
 
     /** Reset the shared queue between tests that reuse the Spring context. */
     void clear() {
-        synchronized (lock) {
-            queue.clear();
+        synchronized (waiting) {
+            waiting.clear();
         }
-    }
-
-    /** Removes and returns the longest-waiting queued player, or {@code null} if the queue is empty. */
-    private UUID pollFirst() {
-        Iterator<UUID> it = queue.iterator();
-        if (!it.hasNext()) {
-            return null;
-        }
-        UUID first = it.next();
-        it.remove();
-        return first;
     }
 }

@@ -19,6 +19,7 @@ html {
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial,
     sans-serif;
   color: var(--text);
+  background-color: var(--bg);
 }
 
 * {
@@ -35,10 +36,11 @@ body {
 .app {
   min-height: 100vh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   /* Keep the top of oversized content reachable on short screens. */
   align-content: safe center;
-  padding: 1.5rem;
+  padding: 1.5rem min(1.5rem, 3vw);
 }
 
 /* Shared controls */
@@ -106,8 +108,12 @@ body {
   transition: transform 0.05s ease, background 0.15s ease, opacity 0.15s ease;
 }
 
-.btn:hover:not(:disabled) {
+.btn:not(.btn-primary):hover:not(:disabled) {
   background: #2b3947;
+}
+
+.btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .btn:active:not(:disabled) {
@@ -134,8 +140,23 @@ body {
   padding: 0;
 }
 
-.link:hover {
+.link:hover:not(:disabled) {
   text-decoration: underline;
+}
+
+.link:disabled,
+.choice:disabled,
+.game-list button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.link:focus-visible,
+.btn:focus-visible,
+.ranked-option:focus-visible,
+.chip:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .error {
@@ -147,7 +168,7 @@ body {
 /* Authentication */
 
 .auth {
-  width: min(380px, 92vw);
+  width: min(380px, 100%);
   text-align: center;
 }
 
@@ -191,11 +212,17 @@ body {
   font-size: 0.9rem;
 }
 
+.back-link {
+  margin-top: 1rem;
+  font-size: 0.9rem;
+}
+
 /* Lobby */
 
 .lobby {
-  width: min(460px, 94vw);
+  width: min(460px, 100%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
@@ -203,6 +230,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.8rem;
 }
 
 .who {
@@ -211,6 +239,13 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.6rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.player-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rating {
@@ -226,6 +261,48 @@ body {
 .lobby h2 {
   margin: 0 0 1rem;
   font-size: 1.05rem;
+}
+
+.match-options {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.ranked-option {
+  position: relative;
+  border-radius: 10px;
+}
+
+.ranked-option .btn:disabled {
+  opacity: 1;
+  background: #39434e;
+  color: #bcc4cd;
+  cursor: not-allowed;
+}
+
+.ranked-option [role="tooltip"] {
+  position: absolute;
+  /* Keep the hint beside the heading even when the button is at the bottom of the screen. */
+  bottom: calc(100% + 0.5rem);
+  left: -0.5rem;
+  z-index: 1;
+  width: max-content;
+  max-width: calc(100vw - 9.25rem);
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.85rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.ranked-option:hover [role="tooltip"],
+.ranked-option:focus-visible [role="tooltip"] {
+  visibility: visible;
 }
 
 .choice {
@@ -334,7 +411,7 @@ body {
 .game {
   /* Scale the board, scoreboard and banner together on narrow screens. */
   --play: min(600px, 96vw);
-  width: var(--play);
+  width: min(var(--play), 100%);
   display: grid;
   gap: 1rem;
 }
@@ -343,11 +420,40 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.game-bar .link {
+  flex: none;
 }
 
 .game-meta {
   color: var(--muted);
   font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  html {
+    scrollbar-gutter: auto;
+  }
+
+  .lobby {
+    gap: 0.75rem;
+  }
+
+  .lobby .card {
+    padding: 1rem;
+  }
+
+  .topbar,
+  .who {
+    gap: 0.45rem;
+  }
+
+  .chip {
+    padding-inline: 0.7rem;
+  }
 }
 
 .scoreboard {

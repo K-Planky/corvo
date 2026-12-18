@@ -1,133 +1,168 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, createGame, deleteGame, getGame, joinQueue, leaveQueue, listGames } from './api';
+import Auth from './Auth';
+import {
+  ApiError,
+  createGame,
+  deleteGame,
+  getGame,
+  joinQueue,
+  leaveQueue,
+  listGames,
+  startGuestSession,
+} from './api';
 import { subscribeToNotifications, type GameSubscription } from './ws';
-import type { BotSide, Difficulty, GameState, User } from './types';
+import {
+  modeLabels,
+  type BotSide,
+  type Difficulty,
+  type GameState,
+  type MatchmakingStatus,
+  type PvpMode,
+  type User,
+} from './types';
 
 interface LobbyProps {
-  user: User;
+  user: User | null;
+  onSession: (user: User) => void;
   onOpenGame: (game: GameState) => void;
   onLogout: () => void;
 }
 
+interface MatchSearch {
+  subscription?: GameSubscription;
+  join?: Promise<MatchmakingStatus>;
+}
+
 const DIFFICULTIES: Difficulty[] = ['EASY', 'MEDIUM', 'HARD'];
 
-export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
+export default function Lobby({ user, onSession, onOpenGame, onLogout }: LobbyProps) {
+  const [signingIn, setSigningIn] = useState(false);
   const [difficulty, setDifficulty] = useState<Difficulty>('EASY');
   const [botSide, setBotSide] = useState<BotSide>('WHITE');
   const [games, setGames] = useState<GameState[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [matching, setMatching] = useState(false);
+  const [busy, setBusy] = useState<'BOT' | 'RESUME' | 'CANCEL' | PvpMode | null>(null);
+  const [matching, setMatching] = useState<PvpMode | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // The join response and MATCH_FOUND can both open the same game. Share the settled flag across
-  // callbacks so the first result or cancellation wins.
-  const subRef = useRef<GameSubscription | null>(null);
-  const joinRef = useRef<Promise<void> | null>(null);
-  const settledRef = useRef(false);
-  const queuedRef = useRef(false);
+  const searchRef = useRef<MatchSearch | null>(null);
+  const guest = !user || user.guest;
+  const disabled = !!busy || !!matching;
+  const userId = user?.id;
 
   useEffect(() => {
+    setGames([]);
+    if (!userId) return;
+    let active = true;
     listGames('IN_PROGRESS')
-      .then(setGames)
-      .catch(() => setGames([]));
-  }, []);
+      .then((open) => {
+        if (active) setGames(open);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
-  // Leave matchmaking on unmount to avoid pairing a player who left the lobby.
   useEffect(() => {
     return () => {
-      settledRef.current = true; // Ignore late callbacks after unmount.
-      subRef.current?.close();
-      void leaveQueueWhenSettled();
+      void stopSearch();
     };
   }, []);
 
-  function teardown() {
-    subRef.current?.close();
-    subRef.current = null;
-  }
+  // The push and HTTP response race each other. Only the active search can open a board.
+  function findMatch(mode: PvpMode) {
+    setMatching(mode);
+    const search: MatchSearch = {};
+    searchRef.current = search;
 
-  // Wait for the join to finish so cancellation cannot reach the server before the enqueue.
-  async function leaveQueueWhenSettled() {
-    try {
-      await joinRef.current;
-    } catch {
-      // Still attempt cleanup if the server may have received the join.
+    function openMatched(game: GameState) {
+      if (searchRef.current !== search || game.pvpMode !== mode) return;
+      searchRef.current = null;
+      search.subscription?.close();
+      onOpenGame(game);
     }
-    if (queuedRef.current) {
-      queuedRef.current = false;
-      void leaveQueue().catch(() => {});
-    }
-  }
 
-  function openMatched(game: GameState) {
-    if (settledRef.current) return;
-    settledRef.current = true;
-    queuedRef.current = false; // Matching already removed us from the queue.
-    teardown();
-    onOpenGame(game);
-  }
-
-  function findMatch() {
-    if (matching || busy) return;
-    setError(null);
-    setMatching(true);
-    settledRef.current = false;
-    queuedRef.current = true;
     // Subscribe before joining because the broker does not replay missed matches.
-    subRef.current = subscribeToNotifications(
+    search.subscription = subscribeToNotifications(
       (event) => {
         if (event.type === 'MATCH_FOUND') openMatched(event.state);
       },
-      () => {
-        joinRef.current = joinAndOpen();
+      async (reconnecting) => {
+        if (searchRef.current !== search) return;
+        try {
+          if (reconnecting) {
+            const open = await listGames('IN_PROGRESS');
+            if (searchRef.current !== search) return;
+            const missed = open.find((game) => game.pvpMode === mode);
+            if (missed) {
+              openMatched(missed);
+              return;
+            }
+          }
+          search.join = joinQueue(mode);
+          const res = await search.join;
+          if (res.status === 'MATCHED' && res.gameId && searchRef.current === search) {
+            // MATCH_FOUND can still open the board if the snapshot request fails.
+            void getGame(res.gameId).then(openMatched).catch(() => {});
+          }
+        } catch (e) {
+          if (searchRef.current !== search) return;
+          searchRef.current = null;
+          search.subscription?.close();
+          setMatching(null);
+          setError(e instanceof ApiError ? e.message : 'Could not find a match.');
+        }
       },
     );
   }
 
-  async function joinAndOpen() {
-    try {
-      const res = await joinQueue();
-      if (res.status === 'MATCHED' && res.gameId) {
-        try {
-          openMatched(await getGame(res.gameId));
-        } catch {
-          // MATCH_FOUND also carries the new game and can still open it.
-        }
-      }
-    } catch (e) {
-      if (settledRef.current) return;
-      settledRef.current = true;
-      queuedRef.current = false;
-      teardown();
-      setMatching(false);
-      setError(e instanceof ApiError ? e.message : 'Could not find a match.');
+  async function stopSearch() {
+    const search = searchRef.current;
+    if (!search) return;
+    searchRef.current = null;
+    search.subscription?.close();
+    if (search.join) {
+      // Finish the join before leaving, and leave before another mode can be selected.
+      await search.join.catch(() => {});
+      await leaveQueue().catch(() => {});
     }
   }
 
-  function cancelMatch() {
-    settledRef.current = true; // Ignore a late join response.
-    teardown();
-    setMatching(false);
-    void leaveQueueWhenSettled();
+  async function cancelMatch() {
+    setBusy('CANCEL');
+    await stopSearch();
+    setMatching(null);
+    setBusy(null);
   }
 
-  async function start() {
-    if (busy) return;
-    setBusy(true);
+  async function start(mode: 'BOT' | PvpMode) {
+    if (disabled || (mode === 'RANKED' && guest)) return;
     setError(null);
+    setBusy(mode);
     try {
-      onOpenGame(await createGame(difficulty, botSide));
+      if (!user) {
+        const session = await startGuestSession();
+        onSession(session.user);
+      }
+      if (mode === 'BOT') {
+        onOpenGame(await createGame(difficulty, botSide));
+      } else {
+        findMatch(mode);
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not start a game.');
-      setBusy(false);
+    } finally {
+      setBusy(null);
     }
   }
 
   async function resume(id: string) {
+    setBusy('RESUME');
     try {
       onOpenGame(await getGame(id));
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not open that game.');
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -141,6 +176,18 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
     }
   }
 
+  if (signingIn) {
+    return (
+      <Auth
+        onCancel={() => setSigningIn(false)}
+        onAuthenticated={(account) => {
+          onSession(account);
+          setSigningIn(false);
+        }}
+      />
+    );
+  }
+
   return (
     <section className="lobby">
       <header className="topbar">
@@ -149,18 +196,25 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
           <h1 className="logo logo-sm">Corvo</h1>
         </span>
         <span className="who">
-          {user.username}
-          <span className="rating">{user.eloRating} Elo</span>
-          <button type="button" className="link" onClick={onLogout}>
-            Sign out
+          <span className="player-name">{guest ? 'Guest' : user.username}</span>
+          {!guest && <span className="rating">{user.eloRating} Elo</span>}
+          <button
+            type="button"
+            className="link"
+            disabled={disabled}
+            onClick={guest ? () => setSigningIn(true) : onLogout}
+          >
+            {guest ? 'Sign in' : 'Sign out'}
           </button>
         </span>
       </header>
 
+      {error && <p className="error" role="alert">{error}</p>}
+
       <div className="card">
         <h2>New game</h2>
 
-        <fieldset className="choice">
+        <fieldset className="choice" disabled={disabled}>
           <legend>Difficulty</legend>
           {DIFFICULTIES.map((d) => (
             <label key={d} className={`chip ${difficulty === d ? 'chip-on' : ''}`}>
@@ -176,7 +230,7 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
           ))}
         </fieldset>
 
-        <fieldset className="choice">
+        <fieldset className="choice" disabled={disabled}>
           <legend>You play</legend>
           {/* The human takes the side the bot doesn't. Bot=White ⇒ you're Black and move first. */}
           <label className={`chip ${botSide === 'WHITE' ? 'chip-on' : ''}`}>
@@ -199,39 +253,72 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
           </label>
         </fieldset>
 
-        {error && <p className="error">{error}</p>}
-
-        <button type="submit" className="btn btn-primary" disabled={busy} onClick={start}>
-          {busy ? 'Starting…' : 'Start game'}
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={disabled}
+          onClick={() => start('BOT')}
+        >
+          {busy === 'BOT' ? 'Starting…' : 'Start game'}
         </button>
       </div>
 
       <div className="card">
-        <h2>Play a person</h2>
+        <h2>Multiplayer</h2>
         {matching ? (
           <>
-            <p className="waiting">Waiting for an opponent…</p>
-            <button type="button" className="btn" onClick={cancelMatch}>
-              Cancel
+            <p className="waiting" role="status">
+              {modeLabels[matching]} · Waiting for an opponent…
+            </p>
+            <button type="button" className="btn" disabled={!!busy} onClick={cancelMatch}>
+              {busy === 'CANCEL' ? 'Cancelling…' : 'Cancel'}
             </button>
           </>
         ) : (
-          <button type="button" className="btn btn-primary" onClick={findMatch}>
-            Find match
-          </button>
+          <div className="match-options">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={disabled}
+              onClick={() => start('QUICK_PLAY')}
+            >
+              {busy === 'QUICK_PLAY' ? 'Connecting…' : 'Quick Play'}
+            </button>
+            {/* Disabled buttons cannot take focus, so let keyboard users focus the wrapper. */}
+            <span
+              className="ranked-option"
+              tabIndex={guest ? 0 : undefined}
+              aria-describedby={guest ? 'ranked-tip' : undefined}
+            >
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={guest || disabled}
+                aria-describedby={guest ? 'ranked-tip' : undefined}
+                onClick={() => start('RANKED')}
+              >
+                Ranked
+              </button>
+              {guest && <span id="ranked-tip" role="tooltip">Sign in to play Ranked.</span>}
+            </span>
+          </div>
         )}
       </div>
 
-      {games.length > 0 && (
+      {user && games.length > 0 && (
         <div className="card">
           <h2>Resume</h2>
           <ul className="game-list">
             {games.map((g) => (
               <li key={g.id} className="game-list-row">
-                <button type="button" className="game-row" onClick={() => resume(g.id)}>
+                <button
+                  type="button"
+                  className="game-row"
+                  disabled={disabled}
+                  onClick={() => resume(g.id)}
+                >
                   <span>
-                    {g.opponentType === 'HUMAN_VS_HUMAN' ? 'vs opponent' : `vs ${g.botDifficulty} bot`} ·
-                    move {g.moveCount}
+                    {g.pvpMode ? modeLabels[g.pvpMode] : `vs ${g.botDifficulty} bot`} · move {g.moveCount}
                   </span>
                   <span className="score-mini">
                     {g.blackDiscs}–{g.whiteDiscs}
@@ -243,6 +330,7 @@ export default function Lobby({ user, onOpenGame, onLogout }: LobbyProps) {
                     type="button"
                     className="game-delete"
                     aria-label="Delete match"
+                    disabled={disabled}
                     onClick={() => remove(g.id)}
                   >
                     ✕

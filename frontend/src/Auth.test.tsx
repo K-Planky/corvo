@@ -13,7 +13,7 @@ import { register, login } from './api';
 
 const AUTH: AuthResponse = {
   token: 'jwt',
-  user: { id: 'u1', username: 'alice', eloRating: 1200 },
+  user: { id: 'u1', username: 'alice', guest: false, eloRating: 1200 },
 };
 
 beforeEach(() => {
@@ -28,7 +28,7 @@ async function switchToRegister(user: ReturnType<typeof userEvent.setup>) {
 describe('Auth registration password confirmation', () => {
   it('blocks submit and shows an error when the passwords do not match', async () => {
     const user = userEvent.setup();
-    render(<Auth onAuthenticated={vi.fn()} />);
+    render(<Auth onCancel={vi.fn()} onAuthenticated={vi.fn()} />);
     await switchToRegister(user);
 
     await user.type(screen.getByLabelText('Username'), 'alice');
@@ -43,7 +43,7 @@ describe('Auth registration password confirmation', () => {
   it('registers with (username, password) when the passwords match', async () => {
     const user = userEvent.setup();
     const onAuthenticated = vi.fn();
-    render(<Auth onAuthenticated={onAuthenticated} />);
+    render(<Auth onCancel={vi.fn()} onAuthenticated={onAuthenticated} />);
     await switchToRegister(user);
 
     await user.type(screen.getByLabelText('Username'), 'alice');
@@ -59,7 +59,7 @@ describe('Auth registration password confirmation', () => {
 
   it('does not show a confirm field in login mode and logs in normally', async () => {
     const user = userEvent.setup();
-    render(<Auth onAuthenticated={vi.fn()} />);
+    render(<Auth onCancel={vi.fn()} onAuthenticated={vi.fn()} />);
 
     expect(screen.queryByLabelText('Confirm password')).not.toBeInTheDocument();
 

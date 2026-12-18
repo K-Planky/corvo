@@ -16,8 +16,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Tracks reconnect deadlines for live PvP games in this server instance. Reconnecting cancels the
- * pending forfeit. If the deadline expires while the player is offline, their opponent earns a
- * rated win.
+ * pending forfeit. If the deadline expires while the player is offline, their opponent wins.
  *
  * <p>The turn clock keeps running during the grace period. Both sweeps check that the game is still
  * active, and optimistic locking prevents competing outcomes from committing.

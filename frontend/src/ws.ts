@@ -53,27 +53,22 @@ export function subscribeToGame(
 }
 
 /**
- * Subscribe before joining matchmaking so an immediate `MATCH_FOUND` has a listener. `onReady` runs
- * once because a disconnect leaves the player in the queue.
- *
- * Reconnecting restores the subscription, but the broker cannot replay a match announced while the
- * socket was down.
+ * Subscribe before joining. The server drops offline players from matchmaking, so on reconnect
+ * the lobby checks for a missed match before rejoining the selected queue.
  */
 export function subscribeToNotifications(
   onEvent: (event: GameEvent) => void,
-  onReady?: () => void,
+  onReady: (reconnecting: boolean) => void,
 ): GameSubscription {
-  let readyFired = false;
+  let connectedBefore = false;
   const client = new Client({
     brokerURL: socketUrl(),
     connectHeaders: { Authorization: `Bearer ${getToken() ?? ''}` },
     reconnectDelay: 2000,
     onConnect: () => {
       client.subscribe('/user/queue/notifications', (msg) => deliver(msg, onEvent));
-      if (!readyFired) {
-        readyFired = true;
-        onReady?.();
-      }
+      onReady(connectedBefore);
+      connectedBefore = true;
     },
   });
   client.activate();

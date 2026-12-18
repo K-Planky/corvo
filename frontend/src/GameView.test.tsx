@@ -13,7 +13,7 @@ vi.mock('./api', () => ({
 }));
 import { getGame, submitMove } from './api';
 
-const USER: User = { id: 'u1', username: 'me', eloRating: 1000 };
+const USER: User = { id: 'u1', username: 'me', guest: false, eloRating: 1000 };
 
 // Capture the socket callbacks so tests can deliver moves and trigger reconnects independently.
 let pushEvent: (event: GameEvent) => void = () => {};
@@ -37,6 +37,7 @@ function emptyCells(): string[] {
 const OPENING: GameState = {
   id: 'g1',
   opponentType: 'HUMAN_VS_AI',
+  pvpMode: null,
   blackPlayerId: 'u1',
   whitePlayerId: null,
   botSide: 'WHITE',

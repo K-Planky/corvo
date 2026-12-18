@@ -6,6 +6,7 @@ import type {
   GameState,
   BotSide,
   MatchmakingStatus,
+  PvpMode,
   User,
   UserStats,
 } from './types';
@@ -92,33 +93,33 @@ async function errorMessage(res: Response): Promise<string> {
   }
 }
 
-export async function register(
-  username: string,
-  password: string,
+async function startSession(
+  action: 'guest' | 'register' | 'login',
+  credentials?: { username: string; password: string },
 ): Promise<AuthResponse> {
-  const auth = await request<AuthResponse>('/auth/register', {
+  const auth = await request<AuthResponse>(`/auth/${action}`, {
     method: 'POST',
-    body: { username, password },
+    body: credentials,
     auth: false,
   });
   setToken(auth.token);
   return auth;
 }
 
-export async function login(
-  username: string,
-  password: string,
-): Promise<AuthResponse> {
-  const auth = await request<AuthResponse>('/auth/login', {
-    method: 'POST',
-    body: { username, password },
-    auth: false,
-  });
-  setToken(auth.token);
-  return auth;
+/** Create an identity only when a visitor starts playing. */
+export function startGuestSession(): Promise<AuthResponse> {
+  return startSession('guest');
 }
 
-/** Restore the signed-in user after a reload or refresh their rating after a game. */
+export function register(username: string, password: string): Promise<AuthResponse> {
+  return startSession('register', { username, password });
+}
+
+export function login(username: string, password: string): Promise<AuthResponse> {
+  return startSession('login', { username, password });
+}
+
+/** Restore a guest or account after a reload or refresh a rating after a game. */
 export function me(): Promise<User> {
   return request<User>('/auth/me');
 }
@@ -153,8 +154,8 @@ export function getUserStats(id: string): Promise<UserStats> {
 }
 
 /** An immediate match returns a game ID. Both players also receive `MATCH_FOUND`. */
-export function joinQueue(): Promise<MatchmakingStatus> {
-  return request<MatchmakingStatus>('/matchmaking/queue', { method: 'POST' });
+export function joinQueue(mode: PvpMode): Promise<MatchmakingStatus> {
+  return request<MatchmakingStatus>(`/matchmaking/queue?mode=${mode}`, { method: 'POST' });
 }
 
 /** Leaving the queue is idempotent. */

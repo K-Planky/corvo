@@ -20,7 +20,7 @@ vi.mock('./ws', () => ({
   }),
 }));
 
-const USER: User = { id: 'me', username: 'me', eloRating: 1000 };
+const USER: User = { id: 'me', username: 'me', guest: false, eloRating: 1000 };
 
 function openingCells(): string {
   const c = Array.from({ length: 64 }, () => '.');
@@ -35,6 +35,7 @@ function openingCells(): string {
 const PVP: GameState = {
   id: 'p1',
   opponentType: 'HUMAN_VS_HUMAN',
+  pvpMode: 'RANKED',
   blackPlayerId: 'opp',
   whitePlayerId: 'me',
   botSide: null,
@@ -56,6 +57,7 @@ const VS_AI: GameState = {
   ...PVP,
   id: 'a1',
   opponentType: 'HUMAN_VS_AI',
+  pvpMode: null,
   blackPlayerId: 'me',
   whitePlayerId: null,
   botSide: 'WHITE',
@@ -92,7 +94,15 @@ describe('GameView (PvP)', () => {
     expect(screen.getByText('Waiting for opponent…')).toBeInTheDocument();
 
     await waitFor(() => expect(getUserStats).toHaveBeenCalledWith('opp'));
-    await waitFor(() => expect(screen.getByText(/vs bob/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Ranked · You play White · vs bob/)).toBeInTheDocument());
+  });
+
+  it('labels Quick Play and keeps other personal notifications off the board', async () => {
+    const quick: GameState = { ...PVP, pvpMode: 'QUICK_PLAY' };
+    render(<GameView initial={quick} user={USER} onExit={vi.fn()} />);
+    expect(await screen.findByText(/Quick Play · You play White · vs bob/)).toBeInTheDocument();
+    act(() => pushEvent({ type: 'MATCH_FOUND', state: { ...PVP, id: 'another' } }));
+    expect(screen.getByText(/Quick Play · You play White · vs bob/)).toBeInTheDocument();
   });
 
   it('renders both turn clocks for PvP and none for vs-AI', () => {

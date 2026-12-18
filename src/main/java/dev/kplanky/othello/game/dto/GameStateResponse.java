@@ -5,6 +5,7 @@ import dev.kplanky.othello.domain.BotSide;
 import dev.kplanky.othello.domain.Game;
 import dev.kplanky.othello.domain.GameStatus;
 import dev.kplanky.othello.domain.OpponentType;
+import dev.kplanky.othello.domain.PvpMode;
 import dev.kplanky.othello.engine.Player;
 import java.util.List;
 import java.util.UUID;
@@ -23,6 +24,7 @@ import java.util.UUID;
 public record GameStateResponse(
         UUID id,
         OpponentType opponentType,
+        PvpMode pvpMode,
         UUID blackPlayerId,
         UUID whitePlayerId,
         BotSide botSide,
@@ -50,6 +52,7 @@ public record GameStateResponse(
         return new GameStateResponse(
                 game.getId(),
                 game.getOpponentType(),
+                game.getPvpMode(),
                 game.getBlackPlayerId(),
                 game.getWhitePlayerId(),
                 game.getBotSide(),

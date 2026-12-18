@@ -42,6 +42,10 @@ public class Game {
     private OpponentType opponentType;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "pvp_mode", length = 16, updatable = false)
+    private PvpMode pvpMode;
+
+    @Enumerated(EnumType.STRING)
     @Column(name = "bot_side", nullable = false, length = 8)
     private BotSide botSide = BotSide.NONE;
 
@@ -111,6 +115,18 @@ public class Game {
 
     /** Public no-arg constructor: JPA requires one, and services build a game via the setters. */
     public Game() {}
+
+    /** Both players select the same mode before play. It stays fixed for the whole game. */
+    public static Game multiplayer(PvpMode mode) {
+        Game game = new Game();
+        game.opponentType = OpponentType.HUMAN_VS_HUMAN;
+        game.pvpMode = mode;
+        return game;
+    }
+
+    public PvpMode getPvpMode() {
+        return pvpMode;
+    }
 
     public UUID getId() {
         return id;

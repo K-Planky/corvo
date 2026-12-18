@@ -2,6 +2,7 @@ package dev.kplanky.othello.web;
 
 import dev.kplanky.othello.auth.DuplicateRegistrationException;
 import dev.kplanky.othello.auth.InvalidCredentialsException;
+import dev.kplanky.othello.matchmaking.RankedAccountRequiredException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -24,6 +25,11 @@ public class ApiExceptionHandler {
     @ExceptionHandler(DuplicateRegistrationException.class)
     public ResponseEntity<ApiError> handleDuplicateRegistration(DuplicateRegistrationException ex) {
         return body(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(RankedAccountRequiredException.class)
+    public ResponseEntity<ApiError> handleRankedAccountRequired(RankedAccountRequiredException ex) {
+        return body(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
     /** Report the first field error for an invalid request body. */
